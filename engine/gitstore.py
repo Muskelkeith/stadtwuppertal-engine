@@ -71,14 +71,26 @@ class GitStore:
 
     # ── Gedächtnis ──────────────────────────────────────────
     def _load(self):
-        d = self._clone("daten")
+        """Gedächtnis laden. Frisch anfangen NUR, wenn es wirklich noch keins gibt – nie bei Netz- oder Schlüsselfehlern,
+        sonst überschreibt der nächste Speichervorgang das echte Gedächtnis (so passiert am 28.11. bei einem DNS-Aussetzer)."""
+        d = None
+        for attempt in range(4):
+            d = self._clone("daten")
+            if d:
+                break
+            r = self._git("ls-remote", "--heads", self.remote, "daten", check=False)
+            if r.returncode == 0 and not r.stdout.strip():
+                return                       # Branch gibt es nicht → wirklich der erste Start
+            time.sleep(15 * (attempt + 1))
         if not d:
-            return
+            raise RuntimeError("Gedächtnis (Branch daten) nicht erreichbar – breche ab, statt frisch anzufangen")
         try:
             raw = self.f.decrypt((d / "engine.bin").read_bytes())
             self.data = {k: base64.b64decode(v) for k, v in json.loads(raw).items()}
-        except (FileNotFoundError, InvalidToken):
-            self.data = {}       # anderer Schlüssel → frisch anfangen
+        except FileNotFoundError:
+            self.data = {}
+        except InvalidToken:
+            raise RuntimeError("Gedächtnis lässt sich nicht entschlüsseln (Schlüssel geändert?) – breche ab, statt es zu überschreiben")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 

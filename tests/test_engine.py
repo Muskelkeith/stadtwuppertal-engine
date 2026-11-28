@@ -255,9 +255,23 @@ def test_gitstore_mit_echtem_git(tmp_path):
     files = subprocess.run(["git", "--git-dir", str(bare), "ls-tree", "-r", "--name-only", "gh-pages"],
                            capture_output=True, text=True).stdout
     assert "m/1795000000-test.jpg" in files and ".nojekyll" in files
-    # falscher Schlüssel → leeres Gedächtnis statt Absturz
-    st3 = GitStore("konto/stadtwuppertal-engine", "x", "anders", remote=str(bare), wait_public=False)
-    assert st3.read_json("_engine/state.json", {}) == {}
+    # falscher Schlüssel → abbrechen statt das echte Gedächtnis zu überschreiben
+    import pytest
+    with pytest.raises(RuntimeError):
+        GitStore("konto/stadtwuppertal-engine", "x", "anders", remote=str(bare), wait_public=False)
+    # Repo nicht erreichbar (z. B. DNS-Aussetzer) → abbrechen, nie frisch anfangen
+    import engine.gitstore as gs
+    old_sleep = gs.time.sleep
+    gs.time.sleep = lambda s: None
+    try:
+        with pytest.raises(RuntimeError):
+            GitStore("konto/stadtwuppertal-engine", "x", "geheim", remote=str(tmp_path / "weg.git"), wait_public=False)
+    finally:
+        gs.time.sleep = old_sleep
+    # wirklich leeres Repo (erster Start) → frisch
+    leer = tmp_path / "leer.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(leer)], check=True)
+    assert GitStore("konto/stadtwuppertal-engine", "x", "geheim", remote=str(leer), wait_public=False).data == {}
 
 
 def test_foto_per_dm(env, monkeypatch):
