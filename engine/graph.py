@@ -275,7 +275,14 @@ class FakeGraph:
         return getattr(self, "authors", {}).get(permalink)
 
     def own_media(self, limit=30):
-        return [{"id": x[1], "timestamp": "2026-11-20T10:00:00+0000", "media_product_type": "FEED"} for x in self.done]
+        out = []
+        for x in self.done:
+            if x[0] in ("image", "carousel", "reel"):
+                cap = next((a for a in x[2] if isinstance(a, str) and not a.startswith("http")), "")
+                out.append({"id": x[1], "timestamp": "2026-11-20T10:00:00+0000",
+                            "media_product_type": "REELS" if x[0] == "reel" else "FEED",
+                            "caption": cap})
+        return list(reversed(out))[:limit]
 
     def insights(self, media_id, product="FEED"):
         return {"reach": 1200, "likes": 80, "comments": 12, "saved": 9, "shares": 14, "total_interactions": 115}

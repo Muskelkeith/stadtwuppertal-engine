@@ -941,3 +941,36 @@ def test_foto_als_antwort_wird_mit_fotograf_eingebaut(env, monkeypatch):
     assert q.get("foto_wartet") and not q.get("photo_url")             # erst Rückfrage nach dem Fotografen
     e.revise({"text": "@gluehweinknipser", "msg": "88"})
     assert q.get("photo_url") and "@gluehweinknipser" in q["caption"]
+
+
+def test_nie_doppelt_posten_auch_wenn_speichern_scheitert(env, monkeypatch):
+    """28.11.: Gedächtnis ließ sich nach dem Posten nicht speichern → nächster Takt postete denselben Beitrag nochmal."""
+    run, graph, store, feed = env
+    from PIL import Image
+    import engine.design.reel as reelmod
+    monkeypatch.setattr(reelmod, "render_reel",
+                        lambda pkg, photos, out=None, **k: (str(store.root / "x.mp4"), Image.new("RGB", (1080, 1920)), 20.0))
+    store.root.mkdir(parents=True, exist_ok=True)
+    (store.root / "x.mp4").write_bytes(b"mp4")
+    feed.pop("items", None)
+    run(datetime(2026, 11, 24, 13, 5, tzinfo=TZ))
+    e, errs = run(datetime(2026, 11, 24, 19, 50, tzinfo=TZ))
+    posted = [d for d in graph.done if d[0] in ("image", "carousel")]
+    assert posted, graph.done
+    # Gedächtnis „verloren“: Beitrag steht wieder auf bereit, als hätte das Speichern nicht geklappt
+    q = next(x for x in e.st["queue"] if x["status"] == "published")
+    q["status"] = "ready"
+    e.st["posted"] = [p for p in e.st["posted"] if p["qid"] != q["id"]]
+    e._own_caps = None
+    e.publish_one(q)
+    assert len([d for d in graph.done if d[0] in ("image", "carousel")]) == len(posted), "derselbe Post zweimal"
+    assert q["status"] == "published"
+
+
+def test_gedaechtnis_speichert_trotz_fremdkoerper(env):
+    run, graph, store, feed = env
+    from PIL import Image
+    e, errs = run(datetime(2026, 11, 24, 13, 5, tzinfo=TZ))
+    e.st["queue"].append({"id": "x", "status": "dropped", "pkg": {"_bild": Image.new("RGB", (2, 2))}})
+    e.save_state()
+    assert e.st["queue"][-1]["pkg"]["_bild"] is None

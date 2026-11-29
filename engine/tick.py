@@ -178,9 +178,35 @@ class Engine:
         self.step("werkstatt-wache", self.werkstatt_wache)
         self.alarm()
         self.cleanup()
-        self.store.write_json(STATE, self.st)
+        self.save_state()
         self.store.close()
         return self.errors
+
+    def save_state(self, push=False):
+        """Gedächtnis schreiben – darf nie an einem einzelnen nicht speicherbaren Wert scheitern, sonst wiederholt der
+        nächste Takt schon Erledigtes (so am 28.11.: drei Mal derselbe Post). push=True schiebt es sofort hoch."""
+        try:
+            self.store.write_json(STATE, self.st)
+        except TypeError:
+            bad = []
+
+            def clean(x, path):
+                if isinstance(x, dict):
+                    return {k: clean(v, f"{path}.{k}") for k, v in x.items()}
+                if isinstance(x, (list, tuple)):
+                    return [clean(v, f"{path}[{i}]") for i, v in enumerate(x)]
+                if x is None or isinstance(x, (str, int, float, bool)):
+                    return x
+                bad.append(f"{path} ({type(x).__name__})")
+                return None
+            self.st = clean(self.st, "st")
+            self.log(f"gedächtnis: nicht speicherbare Werte entfernt: {', '.join(bad[:5])}")
+            self.store.write_json(STATE, self.st)
+        if push and hasattr(self.store, "close"):
+            try:
+                self.store.close()        # sofort sichern (Medien + Gedächtnis)
+            except Exception as e:      # noqa: BLE001
+                self.log(f"gedächtnis: sofortiges Sichern fehlgeschlagen ({str(e)[:80]})")
 
     def setup(self):
         new_secret = _fp(self.s.IG_TOKEN) != self.st.get("ig_token_from") and not self.st.get("ig_direct")
@@ -2443,7 +2469,39 @@ class Engine:
                     continue
             self.step(f"veröffentlichen {q['id']}", self.publish_one, q)
 
+    @staticmethod
+    def _cap_key(text):
+        return re.sub(r"\W+", "", (text or "").lower())[:120]
+
+    def already_online(self, q):
+        """Steht dieser Post schon im Profil? Prüft das eigene Gedächtnis UND die letzten Posts auf Instagram."""
+        if any(p.get("qid") == q["id"] for p in self.st.get("posted", [])):
+            return "laut Gedächtnis schon gepostet"
+        if self.graph is None or q["kind"] == "story":
+            return None
+        key = self._cap_key(q.get("caption"))
+        if len(key) < 20:
+            return None
+        if getattr(self, "_own_caps", None) is None:
+            try:
+                self._own_caps = [(("reel" if m.get("media_product_type") == "REELS" else "feed"),
+                                   self._cap_key(m.get("caption"))) for m in self.graph.own_media(limit=25)]
+            except Exception as e:      # noqa: BLE001
+                self.log(f"doppelpost-prüfung: eigene Posts nicht lesbar ({str(e)[:60]}) – sicherheitshalber nicht posten")
+                return "Abgleich mit Instagram nicht möglich"
+        art = "reel" if q["kind"] == "reel" else "feed"     # Reel-Fassung eines Karussells darf dieselbe Caption haben
+        if any(k == art and c and c[:80] == key[:80] for k, c in self._own_caps):
+            return "gleiche Caption ist schon online"
+        return None
+
     def publish_one(self, q):
+        dup = self.already_online(q)
+        if dup:
+            if dup == "Abgleich mit Instagram nicht möglich":
+                return                      # nächster Takt versucht es wieder
+            q["status"] = "published"
+            self.log(f"nicht doppelt gepostet ({dup}): {q['id']}")
+            return
         caption = q["caption"]          # nie einen „mit KI erstellt“-Zusatz anhängen
         if hasattr(self.store, "flush_media"):
             self.store.flush_media()          # Dateien müssen öffentlich sein, bevor Instagram/Telegram sie abholt
@@ -2460,6 +2518,8 @@ class Engine:
             ig = self.graph.image(q["media"][0], caption, tag_user=q.get("tag_user", "")) if q.get("tag_user") \
                 else self.graph.image(q["media"][0], caption)
         q.update(status="published", ig=ig)
+        if getattr(self, "_own_caps", None) is not None:
+            self._own_caps.append(("reel" if q["kind"] == "reel" else "feed", self._cap_key(caption)))
         if q.get("tag_user") and ig:
             self.st.setdefault("reposts", {})[q["tag_user"].lower()] = {"ig": ig, "ts": self.ts()}
         pkg = q.get("pkg", {})
@@ -2471,6 +2531,7 @@ class Engine:
         if q.get("story"):
             self.st["stories"][q["story"]]["posted"] = True
         self.log(f"gepostet {q['kind']} {q['mode']}: {' '.join(pkg.get('hook', []))}")
+        self.save_state(push=True)          # sofort sichern: ein Absturz danach darf nie zu einem zweiten Post führen
         if ig is None:
             return self._story_after(q, pkg)
         link = ""

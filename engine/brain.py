@@ -3,6 +3,7 @@ damit der Text nicht von dem geprüft wird, der ihn geschrieben hat."""
 from __future__ import annotations
 
 import json
+import zlib
 
 VOICE = """Du bist die Redaktion von @stadtwuppertal: ein unabhängiger Instagram-Account von und für Leute aus
 Wuppertal (nicht die Stadtverwaltung). Ziel: richtig viele Wuppertaler erreichen – der Kanal, dem man im Tal einfach folgt.
@@ -491,6 +492,6 @@ def stub(task: str, prompt: str):
             "reel": [{"head": "was los?", "lines": ["Heute steht die Schwebebahn.", "Busse fahren als Ersatz."],
                       "gag": "Kennt man ja."},
                      {"head": "wie lange?", "lines": ["Bis etwa 18 Uhr."], "gag": "Sagen sie."}],
-            "caption": "schwebebahn steht.\n\nHeute fährt zwischen Vohwinkel und Oberbarmen nichts.\n\nWie kommt ihr heute rum?",
+            "caption": f"schwebebahn steht ({rubric}, {zlib.crc32(prompt.encode()) % 10000}).\n\nHeute fährt zwischen Vohwinkel und Oberbarmen nichts.\n\nWie kommt ihr heute rum?",
             "hashtags": ["wuppertal", "schwebebahn", "wsw"], "sources": [{"name": "WSW", "url": "https://wsw-online.de"}],
             "photo_query": "", "public_interest": rubric == "news", "risk": "gruen", "risk_reason": ""}
