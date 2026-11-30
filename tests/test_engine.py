@@ -871,6 +871,10 @@ def test_rubrik_wird_richtig_gesetzt(env):
     assert p["rubric"] == "fact"
     from engine.design import cd
     assert cd.LABELS["kurios"] == "echt jetzt, wuppertal?"
+    # 30.11.: Pina-Rückblick lief als „was los“ – die eigene Rubrik-Prüfung macht daraus „was war“
+    p = {"rubric": "news", "historisch": False, "hook": ["als pina", "gestorben ist"], "slides": []}
+    e.fix_rubric({"id": "p1", "mode": "rubrik", "idea": {"rubrik": "fact"}}, p)
+    assert p["rubric"] == "history"
 
 
 def test_fotopool_liefert_kandidat_mit_credit(env, monkeypatch):

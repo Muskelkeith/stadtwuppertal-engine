@@ -225,8 +225,15 @@ def headline(img, lines, ink, ry, size=212, hcolor=None, x=M):
     return b, (x, y)
 
 
-def chain(img, hb, li, ci, text, ink, size=128, angle=-6, arrow=False, fg=SCHILD_TXT, bg=SCHILD, length=CHAIN):
-    """Schild hängt am Fußpunkt eines Zeichens (meist am Punkt)."""
+SCHILD_WINKEL = (-9, -7, -5, -3, 2, 4, 6, 8)
+
+
+def chain(img, hb, li, ci, text, ink, size=128, angle=None, arrow=False, fg=SCHILD_TXT, bg=SCHILD, length=CHAIN):
+    """Schild hängt am Fußpunkt eines Zeichens (meist am Punkt). Ohne Vorgabe hängt jedes Schild anders schief –
+    abgeleitet aus seinem Text, also gleicher Post = gleicher Winkel, aber nicht jeder Post im selben."""
+    if angle is None:
+        import zlib
+        angle = SCHILD_WINKEL[zlib.crc32(text.encode()) % len(SCHILD_WINKEL)]
     b, (x, y) = hb
     ax, ay = b.anchor(li, ci, "bottom")
     import math

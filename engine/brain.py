@@ -51,7 +51,7 @@ PACKAGE = """{
  "bogen": ["ERST PLANEN: die Schritte in Erzählreihenfolge, z. B. 1. was passiert ist / was behauptet wurde,
             2. wie es ablief (konkret), 3. die Auflösung: was steckte dahinter, wie ging es aus, 4. was davon bleibt /
             was es heute oder hier bedeutet. Wer kein Vorwissen hat, muss jeden Schritt verstehen."],
- "historisch": "true, wenn die Geschichte überwiegend in der Vergangenheit spielt (Ereignis, Person, Ort von früher – grob vor 2000), sonst false",
+ "historisch": "true, wenn der Kern ein vergangenes Ereignis ist (Rückblick, Jahrestag, Todestag, ‚damals‘, alles, was nicht gerade jetzt passiert – egal ob 1900 oder 2010), sonst false",
  "rubric": "news (was los: Nachricht) | history (was war: ALLES Historische) | kurios (echt jetzt: Kurioses, Absurdes, Bescheuertes, das GERADE passiert) | fact (echt jetzt: überraschendes Wissen über das Wuppertal von heute) | events (was geht: Termine) | poll (sach ma: Frage) | warum (warum so: Streitfrage) | quiz (na) | platt (wie heißt dat) | spotlight (wer macht wat: Menschen und Projekte VON HEUTE)",
  "hook": ["zeile 1", "zeile 2"],
  "schild": "kurz oder leer",
@@ -59,7 +59,9 @@ PACKAGE = """{
                           // Hook stehen (Hook „reibekuchen oder bratwurst?“ → keine options; dann lieber Hook
                           // „wat kommt auf den pappteller?“ und options ["reibekuchen", "bratwurst"]).
                           // Auch das Schild sagt nie, was der Hook schon sagt – es ergänzt oder fehlt.
- "slides": [{"head": "kurze unterzeile (eine Frage oder ein Versprechen)", "body": "2–5 Sätze, die genau das einlösen: konkret, mit Mehrwert, normale Groß-/Kleinschreibung"}],  // 0–5
+ "slides": [{"head": "kurze unterzeile (eine Frage oder ein Versprechen)", "body": "1–3 kurze Sätze, HÖCHSTENS 35 Wörter: konkret, mit Mehrwert, normale Groß-/Kleinschreibung"}],  // 0–4
+          // KÜRZE: Instagram wird gewischt, nicht gelesen. Pro Slide ein Gedanke, höchstens 35 Wörter, lieber eine
+          // Slide weniger. Gesamt über alle Slides höchstens ~120 Wörter. Was nicht reinpasst, kommt in die Caption.
           // Slides folgen dem bogen: eine Slide = ein Schritt. Erst erklären, dann darauf aufbauen – nichts voraussetzen
           // („erbte den Klugen Hans“ geht nur, wenn vorher steht, was der konnte). Eine Geschichte braucht ihre
           // Auflösung, sonst ist sie keine. Nie eine eigene Slide nur für eine Frage an die Leser.
@@ -227,6 +229,8 @@ bei Nachrichten). Tests, die nicht passen, bekommen in tests den Wert null. Gehe
    Dann streichen oder lockerer formulieren. Dialekt nur, wo er nicht missverständlich ist; bei ernsten Meldungen Hochdeutsch.
 7. FUTTER (bei warum/poll/quiz): Gibt es erst Fakten, konkret Betroffene, beide Seiten, dann eine persönliche Frage?
 8. AUGE: Gibt es etwas fürs Auge (visual, photo_query, starke Zahl)? Hook in 1 Sekunde verständlich, Zeilen ≤ ~11 Zeichen?
+8b. KÜRZE (immer): Hat eine Slide mehr als 35 Wörter oder alle zusammen mehr als ~120? Dann kürzen – Kern behalten,
+   Nebensätze, Zahlenkolonnen und Details in die Caption verschieben. Höchstens 4 Slides.
 9. NIVEAU (immer): Würden Wuppertaler – und Auswärtige – das zu Ende lesen? Ist der stärkste Fakt vorne, der Dreh
    genutzt, Nischenwissen statt Allgemeinplatz? Wiederholt eine Slide nur die Kachel? Doppelt ein Schild oder eine
    Antwort-Option den Hook? Steht ein Datum als Untertitel, obwohl es nicht der Kern ist? Repariere das selbst.
@@ -359,6 +363,22 @@ JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|ort
 "dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"]}}]}}"""
         return self.llm.ask("pool", system, prompt, tier="write")
 
+    def rubrik_check(self, pkg: dict, heute: str) -> dict:
+        """Eigene, schnelle Prüfung: Welche Rubrik passt? Der Schreiber vergisst es zu oft."""
+        txt = {k: pkg.get(k) for k in ("hook", "kern", "schild", "slides", "caption")}
+        prompt = f"""Heute ist {heute}. Ordne diesen Post EINER Rubrik zu. Regeln, streng:
+- history („was war, wuppertal?“): Der Kern ist etwas, das in der Vergangenheit passiert ist – Rückblick, Jahrestag,
+  Todestag, ein Film/Bau/Ereignis von damals, „vor X Jahren“. Egal ob 1900 oder 2010. Auch wenn es einen
+  heutigen Anlass gibt (Jahrestag), ist es history.
+- news („was los, wuppertal?“): passiert JETZT oder in den letzten Tagen / den nächsten Wochen.
+- events („was geht, wuppertal?“): Termin, Veranstaltung, Tipp für die nächsten Tage.
+- kurios („echt jetzt, wuppertal?“): absurde, kuriose Sache von HEUTE oder ein überraschender Fakt.
+- spotlight („wer macht wat, wuppertal?“): ein Mensch oder Projekt von heute.
+- poll/warum/quiz/platt/photo: Frage an die Community, Warum-Frage, Quiz, Mundart, Foto.
+Post: {json.dumps(txt, ensure_ascii=False)[:3500]}
+JSON: {{"rubric": "history|news|events|kurios|spotlight|poll|warum|quiz|platt|photo", "warum": "kurz"}}"""
+        return self.llm.ask("rubrikcheck", VOICE, prompt, tier="write")
+
     def understand(self, text: str, ctx: dict) -> dict:
         system = ("Du bist der Telegram-Bot der stadtwuppertal-engine und sprichst mit deinem Chef, der den Account "
                   "betreibt. Du verstehst, was er mit seiner Nachricht will. Antworte auf Deutsch, locker, kurz.")
@@ -475,6 +495,8 @@ def stub(task: str, prompt: str):
                            "risk": "gruen"} for n, i in enumerate(ids)]}
     if task == "bildwahl":
         return {"nr": 1, "warum": "test"}
+    if task == "rubrikcheck":
+        return {"rubric": "history" if ("gestorben" in prompt or "1987" in prompt) else "", "warum": "test"}
     if task == "aendern":
         return {"aenderungen": {}, "credit_handle": "", "neues_foto": False, "photo_query": "", "frage": "",
                 "was_geaendert": "Fotograf ergänzt"}

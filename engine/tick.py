@@ -1339,10 +1339,11 @@ class Engine:
         q["credit"] = credit
         seed = q["id"] + "v" * q.get("qa_try", 0)       # neuer Layout-Versuch = andere Anordnung
         wagnis = random.Random(seed).random() < self.cfg.get("wagnis_rate", 0.1)
+        self.trim_slides(q, pkg)
+        self.fix_rubric(q, pkg)
         if q["kind"] == "reel":
             q["caption"] = self.caption(pkg, credit)
             return self.render_reel(q, photo)
-        self.fix_rubric(q, pkg)
         pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg)
         imgs = render.carousel(pkg, photo, wagnis=wagnis, seed=seed)
         if not self.qa_gate(q, imgs, pkg):
@@ -1431,12 +1432,52 @@ class Engine:
 
     HIST = {"history", "jahrestag", "damals"}
 
+    def trim_slides(self, q, pkg, max_words=35, max_slides=4):
+        """Letzte Sicherung gegen Textwände: zu lange Slides einmal gezielt kürzen lassen, sonst hart abschneiden."""
+        slides = pkg.get("slides") or []
+        lang = [i for i, sl in enumerate(slides) if len(str(sl.get("body", "")).split()) > max_words + 5]
+        if lang or len(slides) > max_slides:
+            try:
+                r = self.brain.edit(pkg, f"Kürze die Slides: höchstens {max_slides} Slides, jede höchstens {max_words} "
+                                         "Wörter, ein Gedanke pro Slide. Details in die Caption. Sonst nichts ändern.", {})
+                neu = (r.get("aenderungen") or {}).get("slides")
+                if neu:
+                    pkg["slides"] = neu
+                for k in ("caption",):
+                    if (r.get("aenderungen") or {}).get(k):
+                        pkg[k] = r["aenderungen"][k]
+            except Exception as e:      # noqa: BLE001
+                self.log(f"kürzen {q['id']}: {str(e)[:60]}")
+        out = []
+        for sl in (pkg.get("slides") or [])[:max_slides]:
+            words = str(sl.get("body", "")).split()
+            if len(words) > max_words + 10:          # immer noch zu lang: am letzten Satzende vor der Grenze schneiden
+                cut = " ".join(words[:max_words + 10])
+                end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+                sl = dict(sl, body=cut[:end + 1] if end > 40 else cut.rstrip(",;:") + " …")
+            out.append(sl)
+        if out:
+            pkg["slides"] = out
+
     def fix_rubric(self, q, pkg):
         """Rubrik nicht dem Zufall überlassen: Historisches ist immer „was war“, kurios/„wer macht wat“ nur für heute."""
         idea = q.get("idea") or {}
         quelle = idea.get("rubrik") if isinstance(idea, dict) else None
-        if q["mode"] == "damals" or quelle in ("history", "jahrestag") or pkg.get("historisch") is True:
+        geprueft = ""
+        if q["mode"] != "damals" and quelle not in ("history", "jahrestag") and q["mode"] != "foto":
+            try:                                # eigene Prüfung jedes Posts – nicht dem Schreiber überlassen
+                r = self.brain.rubrik_check(pkg, self.now().strftime("%d.%m.%Y"))
+                geprueft = r.get("rubric") or ""
+            except Exception as e:      # noqa: BLE001
+                self.log(f"rubrik-prüfung {q.get('id')}: {str(e)[:60]}")
+        if q["mode"] == "damals" or quelle in ("history", "jahrestag") or pkg.get("historisch") is True \
+                or geprueft == "history":
+            if pkg.get("rubric") != "history":
+                self.log(f"rubrik korrigiert {q.get('id')}: {pkg.get('rubric')} → history")
             pkg["rubric"] = "history"
+        elif geprueft in render.cd.LABELS and geprueft != pkg.get("rubric"):
+            self.log(f"rubrik korrigiert {q.get('id')}: {pkg.get('rubric')} → {geprueft}")
+            pkg["rubric"] = geprueft
         elif pkg.get("rubric") == "history":
             pkg["rubric"] = "fact"              # „was war“ nur für echte Geschichte
         if pkg.get("rubric") not in render.cd.LABELS:
