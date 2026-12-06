@@ -981,48 +981,75 @@ def test_gedaechtnis_speichert_trotz_fremdkoerper(env):
     assert e.st["queue"][-1]["pkg"]["_bild"] is None
 
 
-def test_wache_konfig_und_funde_per_telegram(env):
+
+def _wache_engine(env):
     run, graph, store, feed = env
-    t0 = datetime(2026, 12, 6, 10, 0, tzinfo=TZ)
-    graph.hashtag = {"testtag": [{"id": "m1", "permalink": "https://www.instagram.com/p/AAA/",
-                                  "caption": "Für immer", "timestamp": "2026-12-05T20:00:00+0000"}]}
-    graph.discovery = {"testprofil": {"media": {"data": [{"id": "m2", "permalink": "https://www.instagram.com/p/BBB/",
-                                                          "caption": "Wand", "timestamp": "2026-12-04T10:00:00+0000"}]}}}
-    e, errs = run(t0, inbox=[{"type": "command", "cmd": "wache", "text": "#TestTag @testprofil"}])
+    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ))
     assert not errs, errs
-    w = e.st["wache"]
-    assert w["tags"] == ["testtag"] and w["accounts"] == ["testprofil"]
-    links = [f["link"] for f in w["funde"]]
-    assert "https://www.instagram.com/p/AAA/" in links and "https://www.instagram.com/p/BBB/" in links
-    e, errs = run(t0 + timedelta(hours=7))
-    assert len(e.st["wache"]["funde"]) == 2, "nichts doppelt"
+    return e, graph
+
+
+def test_wache_grenze_von_meta_wird_nie_ueberschritten(env):
+    """30 Tage lang alle 6 Stunden: nie mehr verschiedene Hashtags in 7 Tagen, als Meta erlaubt."""
+    e, graph = _wache_engine(env)
+    budget = e._wache_budget()
+    log = []
+    t = datetime(2026, 12, 6, 12, 0, tzinfo=TZ)
+    for i in range(120):
+        e._now = t + timedelta(hours=6 * i)
+        e.st["wache"]["ts"] = 0
+        vorher = len(getattr(graph, "hashtag_calls", []))
+        e.run_wache()
+        for tag, edge, pages in graph.hashtag_calls[vorher:]:
+            log.append((e.ts(), tag))
+        fenster = {tg for ts, tg in log if e.ts() - ts < 7 * 86400}
+        assert len(fenster) <= budget, (i, len(fenster), budget)
+    alle = {tg for _, tg in log}
+    kern = {x.lower() for x in e.cfg["wache"]["kern"]}
+    assert kern <= alle, "Kern wird immer abgefragt"
+    assert len(alle - kern) >= 15, f"Rotation kommt herum: {len(alle - kern)}"
+
+
+def test_wache_kombi_filter_und_funde(env):
+    e, graph = _wache_engine(env)
+    kern0 = e.cfg["wache"]["kern"][0]
+    graph.hashtag = {kern0: [{"id": "k1", "permalink": "https://www.instagram.com/p/K1/", "caption": "irgendwas"}]}
+    graph.hashtag_recent = {"muse": [{"id": "m1", "permalink": "https://www.instagram.com/p/M1/", "caption": "Muse live in Köln"},
+                                     {"id": "m2", "permalink": "https://www.instagram.com/p/M2/", "caption": "new album #muse"},
+                                     {"id": "m3", "permalink": "https://www.instagram.com/p/M3/", "caption": "#muse #lyps rip"}]}
+    e.cfg["wache"]["rotation"] = ["~muse:graffiti|lyps|lypz"]
+    e.st["wache"].update(ts=0, abfragen={}, rot_aktiv={}, seen=[], funde=[])   # frische Woche
+    e._now = datetime(2026, 12, 6, 20, 0, tzinfo=TZ)
+    e.run_wache()
+    links = {f["link"] for f in e.st["wache"]["funde"]}
+    assert "https://www.instagram.com/p/K1/" in links, "Kern-Hashtags kommen ungefiltert"
+    assert "https://www.instagram.com/p/M3/" in links
+    assert "https://www.instagram.com/p/M1/" not in links and "https://www.instagram.com/p/M2/" not in links
+    assert e._wache_passt("graffitiwuppertal", "Neue Wand #graffitiwuppertal RIP Raffi", e.cfg["wache"]["filter"], [])
+    assert not e._wache_passt("graffitiwuppertal", "Neue Wand #graffitiwuppertal", e.cfg["wache"]["filter"], [])
+
+
+def test_wache_limit_fehler_stoppt_und_wartet(env):
+    e, graph = _wache_engine(env)
+    kern0 = e.cfg["wache"]["kern"][0]
+    graph.hashtag_fail = {kern0: "GET x: {'message': '(#4) Application request limit reached'}"}
+    e.st["wache"]["ts"] = 0
+    e._now = datetime(2026, 12, 6, 20, 0, tzinfo=TZ)
+    e.run_wache()
+    assert e.st["done"]["ig_limit_until"] > e.ts()
+    assert len(e.st["wache"]["letzte"]["tags"]) == 1, "nach dem Limit-Fehler keine weiteren Abfragen"
 
 
 def test_wache_meldet_instagram_login_weg(env):
     run, graph, store, feed = env
     graph.ig_login = True
     graph.refresh_token = lambda: None
-    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ), inbox=[{"type": "command", "cmd": "wache", "text": "#x"}])
+    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ), inbox=[{"type": "command", "cmd": "wache", "text": ""}])
     assert not errs, errs
     assert any("geht gerade NICHT" in x[1] for x in e.tg.outbox if x[0] == "text")
 
 
-def test_wache_gefilterte_hashtags_und_grenze(env):
-    run, graph, store, feed = env
-    graph.hashtag = {"breit": [{"id": "x1", "permalink": "https://www.instagram.com/p/X1/", "caption": "Neue Wand am Bahnhof"},
-                               {"id": "x2", "permalink": "https://www.instagram.com/p/X2/", "caption": "RIP Muse, für immer"}]}
-    viele = " ".join(f"#t{i}" for i in range(40))
-    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ),
-                  inbox=[{"type": "command", "cmd": "wache", "text": f"~#breit {viele} filter: muse, zippo"}])
-    assert not errs, errs
-    w = e.st["wache"]
-    assert len(w["tags"]) == e.WACHE_MAX_TAGS <= 26 and w["gefiltert"] == ["breit"] and w["filter"] == ["muse", "zippo"]
-    links = [f["link"] for f in w["funde"]]
-    assert "https://www.instagram.com/p/X2/" in links and "https://www.instagram.com/p/X1/" not in links
-    assert "Nicht übernommen" in " ".join(x[1] for x in e.tg.outbox if x[0] == "text")
-
-
-def test_wache_liste_aus_config_und_verschluesselter_export(env, monkeypatch, tmp_path):
+def test_wache_verschluesselter_export(env, monkeypatch):
     import base64, json as _j
     from cryptography.fernet import Fernet
     from cryptography.hazmat.primitives import hashes, serialization
@@ -1035,14 +1062,25 @@ def test_wache_liste_aus_config_und_verschluesselter_export(env, monkeypatch, tm
     pushed = {}
     store._push_orphan = lambda branch, files, msg: pushed.update({branch: files})
     try:
-        tag = load_config()["wache"]["hashtags"][0]
-        graph.hashtag = {tag: [{"id": "z1", "permalink": "https://www.instagram.com/p/Z1/", "caption": "RIP"}]}
+        kern0 = load_config()["wache"]["kern"][0]
+        graph.hashtag = {kern0: [{"id": "z1", "permalink": "https://www.instagram.com/p/Z1/", "caption": "RIP"}]}
         e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ))
         assert not errs, errs
-        assert tag in e.st["wache"]["tags"] and len(e.st["wache"]["tags"]) <= e.WACHE_MAX_TAGS
         blob = _j.loads(pushed["wache"]["funde.enc"])
         fk = k.decrypt(base64.b64decode(blob["key"]), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
         body = _j.loads(Fernet(fk).decrypt(blob["data"].encode()))
         assert body["modus"] == "ok" and body["funde"][0]["link"] == "https://www.instagram.com/p/Z1/"
+        assert kern0 in body["abgefragt"]
     finally:
         pub.write_bytes(alt)
+
+
+def test_wache_uebergang_von_erster_version_zaehlt_alte_abfragen(env):
+    e, graph = _wache_engine(env)
+    alt = [f"alt{i}" for i in range(24)]
+    e.st["wache"] = {"tags": alt, "ts": e.ts(), "seen": [], "funde": []}
+    e._now = datetime(2026, 12, 6, 23, 0, tzinfo=TZ)
+    vorher = len(getattr(graph, "hashtag_calls", []))
+    e.run_wache()
+    neu = {tag for tag, _, _ in graph.hashtag_calls[vorher:]}
+    assert not neu, f"Budget war durch die alte Version belegt, trotzdem abgefragt: {neu}"

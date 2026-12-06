@@ -104,6 +104,25 @@ class GraphClient:
         return self._req("GET", f"{hid}/{edge}", user_id=self.ig, limit=limit,
                          fields="id,caption,media_type,media_url,permalink,like_count,comments_count,timestamp").get("data", [])
 
+    def hashtag_media_pages(self, tag: str, edge: str = "recent_media", pages: int = 1, limit: int = 50) -> list[dict]:
+        """Wie hashtag_media, aber über mehrere Seiten (für breite Hashtags). Zählt bei Meta als ein Hashtag."""
+        if self.ig_login:
+            raise GraphError("(#10) Hashtag-Suche braucht den Facebook-Login-Weg")
+        hid = self._req("GET", "ig_hashtag_search", user_id=self.ig, q=tag.lstrip("#"))["data"][0]["id"]
+        out, after = [], None
+        for _ in range(max(1, pages)):
+            params = {"user_id": self.ig, "limit": limit,
+                      "fields": "id,caption,media_type,media_url,permalink,like_count,comments_count,timestamp"}
+            if after:
+                params["after"] = after
+            d = self._req("GET", f"{hid}/{edge}", **params)
+            out += d.get("data", [])
+            pg = d.get("paging") or {}
+            after = (pg.get("cursors") or {}).get("after")
+            if not after or not pg.get("next"):
+                break
+        return out
+
     def tagged_media(self, limit: int = 25) -> list[dict]:
         return self._req("GET", f"{self.ig}/tags", fields=MEDIA_FIELDS + ",username", limit=limit).get("data", [])
 
@@ -270,6 +289,12 @@ class FakeGraph:
 
     def hashtag_media(self, tag, edge="top_media", limit=30):
         return getattr(self, "hashtag", {}).get(tag, []) if edge == "top_media" else []
+
+    def hashtag_media_pages(self, tag, edge="recent_media", pages=1, limit=50):
+        self.hashtag_calls = getattr(self, "hashtag_calls", []) + [(tag, edge, pages)]
+        if tag in getattr(self, "hashtag_fail", {}):
+            raise GraphError(self.hashtag_fail[tag])
+        return self.hashtag_media(tag, "top_media" if edge == "top_media" else "top_media", limit) if edge == "top_media" else getattr(self, "hashtag_recent", {}).get(tag, [])
 
     def oembed_author(self, permalink):
         return getattr(self, "authors", {}).get(permalink)

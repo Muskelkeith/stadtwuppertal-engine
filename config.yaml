@@ -136,12 +136,29 @@ primaerquellen: [Polizei Wuppertal, Feuerwehr Wuppertal, Stadt Wuppertal, Oberb�
                  Wuppertal Live, Community & Solidarity, BIPoC-Referat, Queering the City]
 
 # Hashtag-Wache: alle 6 Stunden abfragen, Funde verschlüsselt in den Branch `wache`.
-# ~ = nur Beiträge, deren Text eines der Filterwörter enthält. Max. 24 Hashtags (Meta: 30 pro Woche fürs ganze Konto).
+# Meta: 30 verschiedene Hashtags pro 7 Tage fürs ganze Konto. Die Engine braucht 4, 2 Puffer, bleiben 24.
+# kern = immer. rotation = wechselt: jeder Hashtag ist `rotation_tage` lang aktiv, dann kommt der nächste,
+# sobald Meta wieder Platz hat (die Wache zählt mit und überschreitet die Grenze nie).
+# ~ = breiter Hashtag: ein Beitrag zählt nur, wenn Text oder übrige Hashtags ein Filterwort enthalten (Kombi-Suche).
+# ~tag:a|b = eigene Filterwörter nur für diesen Hashtag.
 wache:
-  hashtags: [frankzappel, frank_zappel, fzgraffiti, zappelgraffiti, raphaelmohr, ripraphael, ripraffi, ripzappel,
-             ripfrankzappel, ripmuse, lyps, lypz, lypscrew, lypzcrew, muselyps, muselypz, zippolyps,
-             "~graffitiwuppertal", "~wuppertalgraffiti", "~streetartwuppertal", "~graffitikoeln", "~colognegraffiti",
-             "~graffitinrw", "~restinpaint"]
+  kern: [frankzappel, frank_zappel, fzgraffiti, raphaelmohr, ripraphael, ripraffi, ripraphi, ripzappel,
+         ripfrankzappel, ripmuse, lyps, lypz, lypscrew, lypzcrew]
+  rotation_tage: 1
+  breit_seiten: 3
+  rotation: [muselyps, muselypz, zippolyps, zippolypz, zappelgraffiti, frankzappelgraffiti, raffimohr, raphimohr,
+             lypsgraffiti, lypzgraffiti, lypswuppertal, lypzwuppertal, lypcrew, ripzippo, restinpaintmuse, zappelundknautsch,
+             "~graffitiwuppertal", "~wuppertalgraffiti", "~streetartwuppertal", "~wuppertalstreetart", "~urbanartwuppertal",
+             "~urbaner_kunstraum_wuppertal", "~graffitielberfeld", "~graffitibarmen", "~graffitikoeln", "~graffitiköln",
+             "~colognegraffiti", "~graffiticologne", "~streetartcologne", "~streetartkoeln", "~graffitiehrenfeld",
+             "~graffitinrw", "~nrwgraffiti", "~streetartnrw", "~graffitigermany", "~germangraffiti",
+             "~graffitiportugal", "~streetartportugal", "~graffitilisboa", "~lisbongraffiti", "~graffitiporto",
+             "~restinpaint", "~ripgraffiti", "~graffitimemorial", "~memorialwall", "~gedenkwand", "~inmemoriam",
+             "~ruheinfrieden", "~arteking",
+             "~muse:graffiti|sprayer|writer|lyps|lypz|wuppertal|köln|koeln|cologne|zappel|raffi|raphi",
+             "~zippo:graffiti|sprayer|writer|lyps|lypz|wuppertal|köln|koeln|cologne|zappel|raffi|raphi",
+             "~raffi:graffiti|sprayer|writer|lyps|lypz|wuppertal|köln|koeln|zappel|muse|zippo|rip",
+             "~raphi:graffiti|sprayer|writer|lyps|lypz|wuppertal|köln|koeln|zappel|muse|zippo|rip"]
   filter: [muse, zippo, zappel, raphael, raffi, raphi, mohr, lyps, lypz, rip, r.i.p, rest in, ruhe in frieden,
            in memoriam, memorial, gedenk, für immer, forever, descansa, saudade]
   profile: [frank_zappel, frankzappelklemans]

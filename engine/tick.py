@@ -1682,30 +1682,163 @@ class Engine:
         return None, None
 
     # ── Hashtag-Wache ───────────────────────────────────────
-    # Private Beobachtung von Hashtags und Profilen, unabhängig vom Posten. Was beobachtet wird, steht nur im
-    # verschlüsselten Gedächtnis (per Telegram „wache: #tag @profil“), nie im öffentlichen Code.
+    # Private Beobachtung von Hashtags und Profilen, unabhängig vom Posten. Liste in config.yaml (wache:),
+    # Funde verschlüsselt in den Branch `wache`. Meta erlaubt pro Konto 30 verschiedene Hashtags in 7 Tagen:
+    # die Wache zählt jede Abfrage mit und fragt nie mehr ab, als frei ist.
     WACHE_MAX_ACCOUNTS = 15
+    WOCHE = 7 * 86400
 
-    @property
-    def WACHE_MAX_TAGS(self):
-        """Meta erlaubt 30 verschiedene Hashtags pro 7 Tage für das ganze Konto. Die Engine selbst braucht einige
-        (Foto-Scout, Fotopool), dazu 2 Puffer – der Rest gehört der Wache."""
+    def _wache_budget(self):
         p = self.cfg.get("photos", {})
         eigene = {t.lower() for t in list(p.get("hashtags", []))[:6] + list(self.cfg.get("foto_hashtags", ["wuppertal"]))}
         return max(0, 30 - len(eigene) - 2)
 
+    @staticmethod
+    def _wache_tags(liste):
+        """[(tag, breit, eigene_filterwörter)] aus Einträgen wie "lyps", "~graffitiwuppertal", "~muse:graffiti|lyps"."""
+        out, gesehen = [], set()
+        for x in liste or []:
+            x = str(x).strip()
+            breit = x.startswith("~")
+            x = x.lstrip("~").lstrip("#")
+            tag, _, fw = x.partition(":")
+            tag = tag.strip().lower()
+            if tag and tag not in gesehen:
+                gesehen.add(tag)
+                out.append((tag, breit, [f.strip().lower() for f in fw.split("|") if f.strip()]))
+        return out
+
     def _wache(self):
-        w = self.st.setdefault("wache", {"tags": [], "accounts": [], "seen": [], "ts": 0, "hinweis": 0, "funde": []})
-        w.setdefault("gefiltert", [])
-        w.setdefault("filter", [])
-        c = self.cfg.get("wache") or {}
-        if c and not w.get("eigen"):           # ohne Telegram-Änderung gilt die Liste aus config.yaml
-            alle = [str(x).lower().lstrip("#") for x in c.get("hashtags", [])]
-            w["tags"] = [x.lstrip("~") for x in alle][:self.WACHE_MAX_TAGS]
-            w["gefiltert"] = [x.lstrip("~") for x in alle if x.startswith("~")]
-            w["filter"] = [str(x).lower() for x in c.get("filter", [])]
-            w["accounts"] = [str(x).lower().lstrip("@") for x in c.get("profile", [])][:self.WACHE_MAX_ACCOUNTS]
+        w = self.st.setdefault("wache", {})
+        for k, v in (("seen", []), ("funde", []), ("ts", 0), ("abfragen", {}), ("rot_aktiv", {}), ("rot_pos", 0),
+                     ("letzte", {})):
+            w.setdefault(k, v)
+        if w.get("tags") and w.get("ts") and not w["abfragen"]:
+            for t in w["tags"]:             # aus der ersten Version: zählen bei Meta noch 7 Tage
+                w["abfragen"][t] = w["ts"]
+        for k in ("tags", "gefiltert", "eigen", "filter", "accounts", "hinweis"):
+            w.pop(k, None)
         return w
+
+    def _wache_plan(self, w):
+        c = self.cfg.get("wache") or {}
+        now, budget = self.ts(), self._wache_budget()
+        kern = self._wache_tags(c.get("kern"))
+        pool = self._wache_tags(c.get("rotation"))
+        kset = {t for t, _, _ in kern}
+        pset = {t for t, _, _ in pool}
+        dauer = float(c.get("rotation_tage", 1)) * 86400
+        w["rot_aktiv"] = {t: s for t, s in w["rot_aktiv"].items() if now - s < dauer and t in pset and t not in kset}
+        lebend = {t for t, ts in w["abfragen"].items() if now - ts < self.WOCHE}
+        belegt = lebend | kset | set(w["rot_aktiv"])
+        frei = budget - len(belegt)
+        for _ in range(len(pool)):
+            if frei <= 0:
+                break
+            t = pool[w["rot_pos"] % len(pool)][0]
+            w["rot_pos"] = (w["rot_pos"] + 1) % len(pool)
+            if t not in belegt:
+                w["rot_aktiv"][t] = now
+                belegt.add(t)
+                frei -= 1
+        wunsch = [x for x in kern] + [x for x in pool if x[0] in w["rot_aktiv"]]
+        plan, n = [], len(lebend)
+        for x in wunsch:                    # harte Grenze: neue Hashtags nur, solange Platz ist
+            if x[0] in lebend:
+                plan.append(x)
+            elif n < budget:
+                plan.append(x)
+                n += 1
+        drin = {x[0] for x in plan}
+        w["rot_aktiv"] = {t: s for t, s in w["rot_aktiv"].items() if t in drin}
+        filt = [str(f).lower() for f in c.get("filter", [])]
+        profile = [str(x).lower().lstrip("@") for x in c.get("profile", [])][:self.WACHE_MAX_ACCOUNTS]
+        return plan, filt, profile, int(c.get("breit_seiten", 3))
+
+    @staticmethod
+    def _wache_passt(tag, caption, filt, eigene):
+        """Kombi-Suche: ein breiter Hashtag zählt nur zusammen mit einem Filterwort im Text oder in den übrigen
+        Hashtags. Wörter, die im Hashtag selbst stecken, zählen nicht (sonst ginge bei #muse alles durch)."""
+        cap = (caption or "").lower()
+        worte = [f for f in (eigene or filt) if f and f not in tag]
+        return any(f in cap for f in worte)
+
+    def wache_config(self, text: str):
+        w = self._wache()
+        if (text or "").strip().lower() in ("jetzt", "los"):
+            w["ts"] = 0
+            self.tg.say("Die Wache sieht beim nächsten Takt nach.")
+            return
+        l = w.get("letzte") or {}
+        weg = "geht" if self.graph is not None and not getattr(self.graph, "ig_login", False) else "geht gerade NICHT"
+        zeit = datetime.fromtimestamp(l["ts"], self.tz).strftime("%d.%m. %H:%M") if l.get("ts") else "noch nie"
+        self.tg.say(f"Wache · zuletzt {zeit} · {l.get('neu', 0)} neue Beiträge · Instagram-Abfrage {weg}\n"
+                    f"Abgefragt ({len(l.get('tags', []))}/{self._wache_budget()}): " + " ".join("#" + t for t in l.get("tags", [])) + "\n"
+                    + ("Fehler: " + "; ".join(l["fehler"])[:500] if l.get("fehler") else "Keine Fehler."))
+
+    @staticmethod
+    def _wache_line(x):
+        cap = re.sub(r"\s+", " ", x.get("caption") or "").strip()
+        return f"{x.get('quelle', '')} · {(x.get('zeit') or '')[:10]}\n{x.get('link', '')}" + (f"\n{cap[:280]}" if cap else "")
+
+    def run_wache(self):
+        w = self._wache()
+        if self.graph is None or not self.cfg.get("wache"):
+            return
+        if self.ts() - w["ts"] < 6 * 3600 or self.st["done"].get("ig_limit_until", 0) > self.ts():
+            return
+        w["ts"] = self.ts()
+        if getattr(self.graph, "ig_login", False):
+            w["letzte"] = {"ts": self.ts(), "tags": [], "fehler": ["Instagram-Login-Weg: keine Hashtag-Suche"], "neu": 0}
+            self.step("wache-export", self._wache_export, w, "ig_login")
+            return
+        plan, filt, profile, seiten = self._wache_plan(w)
+        seen, neu, fehler, abgefragt = set(w["seen"]), [], [], []
+        stopp = False
+        for tag, breit, eigene in plan:
+            if stopp:
+                break
+            w["abfragen"][tag] = self.ts()         # zählt bei Meta schon mit der Suche nach der Hashtag-ID
+            abgefragt.append(tag)
+            for edge, pages in (("recent_media", seiten if breit else 1), ("top_media", 1)):
+                try:
+                    media = self.graph.hashtag_media_pages(tag, edge, pages)
+                except Exception as e:      # noqa: BLE001
+                    msg = str(e)
+                    fehler.append(f"#{tag}: {msg[:120]}")
+                    if any(k in msg for k in ("(#4)", "(#17)", "(#32)", "(#613)")) or "limit" in msg.lower():
+                        self.st["done"]["ig_limit_until"] = self.ts() + 3600
+                        w["ts"] = self.ts() - 5 * 3600     # in einer Stunde erneut
+                        stopp = True
+                    break
+                for m in media:
+                    mid = m.get("id")
+                    if not mid or mid in seen:
+                        continue
+                    if breit and not self._wache_passt(tag, m.get("caption"), filt, eigene):
+                        continue
+                    seen.add(mid)
+                    neu.append({"id": mid, "quelle": f"#{tag}", "link": m.get("permalink", ""),
+                                "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
+        for acc in ([] if stopp else profile):
+            try:
+                bd = self.graph.business_discovery(acc, 25)
+            except Exception as e:      # noqa: BLE001
+                fehler.append(f"@{acc}: {str(e)[:120]}")
+                continue
+            for m in (bd.get("media") or {}).get("data", []):
+                if m.get("id") and m["id"] not in seen:
+                    seen.add(m["id"])
+                    neu.append({"id": m["id"], "quelle": f"@{acc}", "link": m.get("permalink", ""),
+                                "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
+        w["seen"] = list(seen)[-8000:]
+        w["funde"] = (w["funde"] + neu)[-1500:]
+        w["abfragen"] = {t: ts for t, ts in w["abfragen"].items() if self.ts() - ts < 30 * 86400}
+        w["letzte"] = {"ts": self.ts(), "tags": abgefragt, "fehler": fehler[:15], "neu": len(neu)}
+        if fehler:
+            self.log("wache: " + " | ".join(fehler)[:300])
+        modus = "ok" if (neu or not fehler or len(fehler) < len(abgefragt) + len(profile)) else "fehler"
+        self.step("wache-export", self._wache_export, w, modus, fehler)
 
     def _wache_export(self, w, modus, fehler=()):
         """Funde verschlüsselt (öffentlicher Schlüssel im Repo) in den Branch `wache` legen. Nur wer den
@@ -1723,105 +1856,10 @@ class Engine:
         pk = serialization.load_pem_public_key(pub.read_bytes())
         ek = pk.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
         body = json.dumps({"stand": self.now().isoformat(timespec="minutes"), "modus": modus, "fehler": list(fehler)[:20],
-                           "tags": w["tags"], "profile": w["accounts"], "funde": w.get("funde", [])[-1000:]},
+                           "abgefragt": (w.get("letzte") or {}).get("tags", []), "funde": w.get("funde", [])[-1500:]},
                           ensure_ascii=False).encode("utf-8")
         out = json.dumps({"v": 1, "key": base64.b64encode(ek).decode(), "data": Fernet(key).encrypt(body).decode()})
         self.store._push_orphan("wache", {"funde.enc": out.encode()}, "wache")
-
-    def wache_config(self, text: str):
-        w = self._wache()
-        t = (text or "").strip()
-        if t.lower() in ("aus", "stopp", "stop"):
-            w["tags"], w["accounts"] = [], []
-            self.tg.say("Wache ist aus. Gespeicherte Funde bleiben, „wache: liste“ zeigt sie.")
-            return
-        if t.lower() in ("liste", "funde"):
-            f = w.get("funde", [])[-40:]
-            self.tg.say(("Letzte Funde der Wache:\n\n" + "\n\n".join(self._wache_line(x) for x in f)) if f
-                        else "Die Wache hat noch nichts gefunden.")
-            return
-        if t.lower() in ("jetzt", "los"):
-            w["ts"] = 0
-            self.tg.say("Die Wache sieht beim nächsten Takt nach.")
-            return
-        filt = None
-        if re.search(r"filter\s*:", t, re.I):
-            t, ftxt = re.split(r"filter\s*:", t, maxsplit=1, flags=re.I)
-            filt = [x.strip().lower() for x in re.split(r"[,;]", ftxt) if x.strip()]
-        alle = re.findall(r"(~?)#([\wäöüß]+)", t)
-        tags = [x[1].lower() for x in alle]
-        gef = [x[1].lower() for x in alle if x[0] == "~"]
-        accs = [x.lower() for x in re.findall(r"@([A-Za-z0-9._]+)", t)]
-        if tags or accs:
-            w["eigen"] = True
-            if t.lstrip().startswith("+"):
-                tags, accs, gef = w["tags"] + tags, w["accounts"] + accs, w["gefiltert"] + gef
-            w["tags"] = list(dict.fromkeys(tags))[:self.WACHE_MAX_TAGS]
-            w["gefiltert"] = [x for x in dict.fromkeys(gef) if x in w["tags"]]
-            w["accounts"] = list(dict.fromkeys(accs))[:self.WACHE_MAX_ACCOUNTS]
-            w["ts"] = 0
-        if filt is not None:
-            w["filter"] = filt[:80]
-        weg_tags = len(list(dict.fromkeys(tags))) - len(w["tags"]) if tags else 0
-        weg = "geht" if self.graph is not None and not getattr(self.graph, "ig_login", False) else "geht gerade NICHT"
-        self.tg.say("Wache\n"
-                    f"Hashtags ({len(w['tags'])}/{self.WACHE_MAX_TAGS}): " + (" ".join(("~#" if x in w["gefiltert"] else "#") + x for x in w["tags"]) or "keine") + "\n"
-                    + (f"Nicht übernommen (Meta-Grenze von 30 pro Woche): {weg_tags}\n" if weg_tags > 0 else "")
-                    + ("Filter für ~#-Hashtags: " + ", ".join(w["filter"]) + "\n" if w["filter"] else "")
-                    + 
-                    f"Profile ({len(w['accounts'])}/{self.WACHE_MAX_ACCOUNTS}): " + (" ".join("@" + x for x in w["accounts"]) or "keine") + "\n"
-                    f"Instagram-Abfrage {weg}" + ("" if weg == "geht" else ": Hashtag-Suche und fremde Profile brauchen den "
-                    "Facebook-Login-Weg mit Metas Freigabe „Instagram Public Content Access“.") + "\n"
-                    "Befehle: wache: #tag ~#tag @profil filter: wort, wort (ersetzen; ~# = nur Beiträge mit einem Filterwort) · wache: + #tag (ergänzen) · wache: jetzt · wache: liste · wache: aus")
-
-    @staticmethod
-    def _wache_line(x):
-        cap = re.sub(r"\s+", " ", x.get("caption") or "").strip()
-        return f"{x.get('quelle', '')} · {(x.get('zeit') or '')[:10]}\n{x.get('link', '')}" + (f"\n{cap[:280]}" if cap else "")
-
-    def run_wache(self):
-        w = self._wache()
-        if not (w["tags"] or w["accounts"]) or self.graph is None:
-            return
-        if self.ts() - w["ts"] < 6 * 3600:
-            return
-        w["ts"] = self.ts()
-        if getattr(self.graph, "ig_login", False):
-            self.step("wache-export", self._wache_export, w, "ig_login")
-            return
-        seen, neu, fehler = set(w["seen"]), [], []
-        for tag in w["tags"][:self.WACHE_MAX_TAGS]:
-            for edge in ("recent_media", "top_media"):
-                try:
-                    media = self.graph.hashtag_media(tag, edge, 50)
-                except Exception as e:      # noqa: BLE001
-                    fehler.append(f"#{tag}: {str(e)[:80]}")
-                    break
-                for m in media:
-                    if m.get("id") and m["id"] not in seen:
-                        if tag in w["gefiltert"] and w["filter"]:
-                            cap = (m.get("caption") or "").lower()
-                            if not any(f in cap for f in w["filter"]):
-                                continue        # nicht als gesehen merken: Caption kann sich nicht ändern, aber billig
-                        seen.add(m["id"])
-                        neu.append({"id": m["id"], "quelle": f"#{tag}", "link": m.get("permalink", ""),
-                                    "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
-        for acc in w["accounts"][:self.WACHE_MAX_ACCOUNTS]:
-            try:
-                bd = self.graph.business_discovery(acc, 25)
-            except Exception as e:      # noqa: BLE001
-                fehler.append(f"@{acc}: {str(e)[:80]}")
-                continue
-            for m in (bd.get("media") or {}).get("data", []):
-                if m.get("id") and m["id"] not in seen:
-                    seen.add(m["id"])
-                    neu.append({"id": m["id"], "quelle": f"@{acc}", "link": m.get("permalink", ""),
-                                "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
-        w["seen"] = list(seen)[-5000:]
-        w["funde"] = (w.get("funde", []) + neu)[-1000:]
-        if fehler:
-            self.log("wache: " + " | ".join(fehler)[:300])
-        self.step("wache-export", self._wache_export, w, "fehler" if fehler and not neu else "ok", fehler)
 
     def refresh_tagpool(self):
         """Alle 6 Stunden: öffentliche Fotos unter #wuppertal/#meinwuppertal merken – Fundus für Wuppertal-Motive."""
