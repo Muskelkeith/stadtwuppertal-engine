@@ -153,6 +153,10 @@ class Telegram:
             if chat != str(self.chat):
                 continue
             raw = (m.get("text") or "").strip()
+            if text.startswith("wache"):
+                arg = raw.split(":", 1)[1] if ":" in raw else raw[5:]
+                out.append({"type": "command", "cmd": "wache", "text": arg.strip()})
+                continue
             if text.startswith("regel"):
                 rule = raw.split(":", 1)[1] if ":" in raw else raw[5:]
                 if rule.strip():

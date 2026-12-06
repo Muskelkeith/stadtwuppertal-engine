@@ -176,6 +176,8 @@ class Engine:
             self.step("posten", self.publish_due)
         self.step("tagesaufgaben", self.daily)
         self.step("werkstatt-wache", self.werkstatt_wache)
+        if bound:
+            self.step("hashtag-wache", self.run_wache)
         self.alarm()
         self.cleanup()
         self.save_state()
@@ -542,6 +544,8 @@ class Engine:
                 elif ev["cmd"] == "weiter":
                     self.st["paused"] = False
                     self.tg.say("Läuft wieder. Ich poste wie geplant weiter.")
+                elif ev["cmd"] == "wache":
+                    self.wache_config(ev.get("text", ""))
                 elif ev["cmd"] == "regel" and re.search(r"@([A-Za-z0-9._]+)\s+ignorier", ev["text"]):
                     h = re.search(r"@([A-Za-z0-9._]+)", ev["text"]).group(1).lower()
                     self.st["entdeckt"].pop(h, None)
@@ -1676,6 +1680,107 @@ class Engine:
             else:
                 self.log(f"foto: nichts gefunden für {queries[:3]}")
         return None, None
+
+    # ── Hashtag-Wache ───────────────────────────────────────
+    # Private Beobachtung von Hashtags und Profilen, unabhängig vom Posten. Was beobachtet wird, steht nur im
+    # verschlüsselten Gedächtnis (per Telegram „wache: #tag @profil“), nie im öffentlichen Code.
+    WACHE_MAX_TAGS = 12          # Meta erlaubt 30 verschiedene Hashtags pro 7 Tage für das ganze Konto
+    WACHE_MAX_ACCOUNTS = 15
+
+    def _wache(self):
+        return self.st.setdefault("wache", {"tags": [], "accounts": [], "seen": [], "ts": 0, "hinweis": 0, "funde": []})
+
+    def wache_config(self, text: str):
+        w = self._wache()
+        t = (text or "").strip()
+        if t.lower() in ("aus", "stopp", "stop"):
+            w["tags"], w["accounts"] = [], []
+            self.tg.say("Wache ist aus. Gespeicherte Funde bleiben, „wache: liste“ zeigt sie.")
+            return
+        if t.lower() in ("liste", "funde"):
+            f = w.get("funde", [])[-40:]
+            self.tg.say(("Letzte Funde der Wache:\n\n" + "\n\n".join(self._wache_line(x) for x in f)) if f
+                        else "Die Wache hat noch nichts gefunden.")
+            return
+        if t.lower() in ("jetzt", "los"):
+            w["ts"] = 0
+            self.tg.say("Die Wache sieht beim nächsten Takt nach.")
+            return
+        tags = [x.lstrip("#").lower() for x in re.findall(r"#([\wäöüß]+)", t)]
+        accs = [x.lower() for x in re.findall(r"@([A-Za-z0-9._]+)", t)]
+        if tags or accs:
+            if t.startswith("+"):
+                tags, accs = w["tags"] + tags, w["accounts"] + accs
+            w["tags"] = list(dict.fromkeys(tags))[:self.WACHE_MAX_TAGS]
+            w["accounts"] = list(dict.fromkeys(accs))[:self.WACHE_MAX_ACCOUNTS]
+            w["ts"] = 0
+        weg = "geht" if self.graph is not None and not getattr(self.graph, "ig_login", False) else "geht gerade NICHT"
+        self.tg.say("Wache\n"
+                    f"Hashtags ({len(w['tags'])}/{self.WACHE_MAX_TAGS}): " + (" ".join("#" + x for x in w["tags"]) or "keine") + "\n"
+                    f"Profile ({len(w['accounts'])}/{self.WACHE_MAX_ACCOUNTS}): " + (" ".join("@" + x for x in w["accounts"]) or "keine") + "\n"
+                    f"Instagram-Abfrage {weg}" + ("" if weg == "geht" else ": Hashtag-Suche und fremde Profile brauchen den "
+                    "Facebook-Login-Weg mit Metas Freigabe „Instagram Public Content Access“.") + "\n"
+                    "Befehle: wache: #tag @profil (ersetzen) · wache: + #tag (ergänzen) · wache: jetzt · wache: liste · wache: aus")
+
+    @staticmethod
+    def _wache_line(x):
+        cap = re.sub(r"\s+", " ", x.get("caption") or "").strip()
+        return f"{x.get('quelle', '')} · {(x.get('zeit') or '')[:10]}\n{x.get('link', '')}" + (f"\n{cap[:280]}" if cap else "")
+
+    def run_wache(self):
+        w = self._wache()
+        if not (w["tags"] or w["accounts"]) or self.graph is None:
+            return
+        if self.ts() - w["ts"] < 6 * 3600:
+            return
+        w["ts"] = self.ts()
+        if getattr(self.graph, "ig_login", False):
+            if self.ts() - w.get("hinweis", 0) > 7 * 86400:
+                w["hinweis"] = self.ts()
+                self.tg.say("Wache: Instagram-Abfrage gerade nicht möglich. Hashtag-Suche und fremde Profile brauchen den "
+                            "Facebook-Login-Weg mit Metas Freigabe „Instagram Public Content Access“.")
+            return
+        seen, neu, fehler = set(w["seen"]), [], []
+        for tag in w["tags"][:self.WACHE_MAX_TAGS]:
+            for edge in ("recent_media", "top_media"):
+                try:
+                    media = self.graph.hashtag_media(tag, edge, 50)
+                except Exception as e:      # noqa: BLE001
+                    fehler.append(f"#{tag}: {str(e)[:80]}")
+                    break
+                for m in media:
+                    if m.get("id") and m["id"] not in seen:
+                        seen.add(m["id"])
+                        neu.append({"id": m["id"], "quelle": f"#{tag}", "link": m.get("permalink", ""),
+                                    "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
+        for acc in w["accounts"][:self.WACHE_MAX_ACCOUNTS]:
+            try:
+                bd = self.graph.business_discovery(acc, 25)
+            except Exception as e:      # noqa: BLE001
+                fehler.append(f"@{acc}: {str(e)[:80]}")
+                continue
+            for m in (bd.get("media") or {}).get("data", []):
+                if m.get("id") and m["id"] not in seen:
+                    seen.add(m["id"])
+                    neu.append({"id": m["id"], "quelle": f"@{acc}", "link": m.get("permalink", ""),
+                                "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
+        w["seen"] = list(seen)[-5000:]
+        w["funde"] = (w.get("funde", []) + neu)[-1000:]
+        if fehler:
+            self.log("wache: " + " | ".join(fehler)[:300])
+        if neu:
+            block, n = [], 0
+            for x in neu:
+                line = self._wache_line(x)
+                if sum(len(b) + 2 for b in block) + len(line) > 3500:
+                    self.tg.say(f"Wache: neue Beiträge ({n + 1}–{n + len(block)})\n\n" + "\n\n".join(block))
+                    n += len(block)
+                    block = []
+                block.append(line)
+            self.tg.say(f"Wache: neue Beiträge ({n + 1}–{n + len(block)})\n\n" + "\n\n".join(block))
+        elif fehler and self.ts() - w.get("hinweis", 0) > 86400:
+            w["hinweis"] = self.ts()
+            self.tg.say("Wache: Abfrage fehlgeschlagen. " + "; ".join(fehler)[:600])
 
     def refresh_tagpool(self):
         """Alle 6 Stunden: öffentliche Fotos unter #wuppertal/#meinwuppertal merken – Fundus für Wuppertal-Motive."""

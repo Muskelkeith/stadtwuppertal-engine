@@ -978,3 +978,31 @@ def test_gedaechtnis_speichert_trotz_fremdkoerper(env):
     e.st["queue"].append({"id": "x", "status": "dropped", "pkg": {"_bild": Image.new("RGB", (2, 2))}})
     e.save_state()
     assert e.st["queue"][-1]["pkg"]["_bild"] is None
+
+
+def test_wache_konfig_und_funde_per_telegram(env):
+    run, graph, store, feed = env
+    t0 = datetime(2026, 12, 6, 10, 0, tzinfo=TZ)
+    graph.hashtag = {"testtag": [{"id": "m1", "permalink": "https://www.instagram.com/p/AAA/",
+                                  "caption": "Für immer", "timestamp": "2026-12-05T20:00:00+0000"}]}
+    graph.discovery = {"testprofil": {"media": {"data": [{"id": "m2", "permalink": "https://www.instagram.com/p/BBB/",
+                                                          "caption": "Wand", "timestamp": "2026-12-04T10:00:00+0000"}]}}}
+    e, errs = run(t0, inbox=[{"type": "command", "cmd": "wache", "text": "#TestTag @testprofil"}])
+    assert not errs, errs
+    w = e.st["wache"]
+    assert w["tags"] == ["testtag"] and w["accounts"] == ["testprofil"]
+    texts = [x[1] for x in e.tg.outbox if x[0] == "text"]
+    assert any("https://www.instagram.com/p/AAA/" in t and "https://www.instagram.com/p/BBB/" in t for t in texts), texts
+    # zweiter Lauf kurz danach: nichts doppelt, nichts neu
+    e, errs = run(t0 + timedelta(hours=7))
+    assert not any("p/AAA" in x[1] for x in e.tg.outbox if x[0] == "text")
+    assert len(e.st["wache"]["funde"]) == 2
+
+
+def test_wache_meldet_instagram_login_weg(env):
+    run, graph, store, feed = env
+    graph.ig_login = True
+    graph.refresh_token = lambda: None
+    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ), inbox=[{"type": "command", "cmd": "wache", "text": "#x"}])
+    assert not errs, errs
+    assert any("Facebook-Login-Weg" in x[1] for x in e.tg.outbox if x[0] == "text")
