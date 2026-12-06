@@ -176,6 +176,9 @@ class Telegram:
                 out.append({"type": "revise", "msg": str(reply), "text": (m.get("caption") or "").strip(),
                             "photo_id": pic["file_id"], "file_id": None})
                 continue
+            if pic:                      # Foto mit Bildunterschrift = daraus einen neuen Post machen
+                out.append({"type": "photo_post", "text": (m.get("caption") or "").strip(), "photo_id": pic["file_id"]})
+                continue
             if reply and (raw or voice):
                 out.append({"type": "revise", "msg": str(reply), "text": raw,
                             "file_id": voice["file_id"] if voice else None})

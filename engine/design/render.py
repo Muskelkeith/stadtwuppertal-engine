@@ -226,7 +226,8 @@ def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> lis
     pkg = _glyphen(pkg)
     rnd = random.Random(seed)
     slides = [s for s in (pkg.get("slides") or []) if (s.get("body") or s.get("head"))][:6]
-    fotoslide = photo is not None and credit and pkg.get("fotoslide", True) and _photo_ok(photo)   # nur Fotos mit Nachweis (in der Caption)
+    fotoslide = photo is not None and (credit or pkg.get("fotoslide") is True) and pkg.get("fotoslide", True) \
+        and _photo_ok(photo)   # nur Fotos mit Nachweis (in der Caption)
     out = [cover_ohne_gesichter(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, seed=seed)]
     if fotoslide:          # das Bild einmal richtig zeigen: echte Farben, mit Nachweis
         out.append(photo_slide(pkg, photo, credit, more=bool(slides), wagnis=wagnis, rnd=random.Random(seed)))

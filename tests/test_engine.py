@@ -1200,3 +1200,19 @@ def test_fotokachel_zeigt_bild_unverfiltert_mit_nachweis():
     px = ims[1].getpixel((540, 600))
     assert px[1] > 120 and px[0] < 90           # echtes Grün, nicht eingefärbt
     assert len(render.carousel(pkg, ph, seed="x")) == 2      # ohne Nachweis keine Fotokachel
+
+
+def test_foto_mit_text_wird_post(env, monkeypatch):
+    run, graph, store, feed = env
+    import io
+    from PIL import Image
+    e, errs = run(datetime(2026, 12, 6, 14, 30, tzinfo=TZ))
+    b = io.BytesIO(); Image.new("RGB", (1200, 1500), (40, 120, 200)).save(b, "JPEG")
+    monkeypatch.setattr(e.tg, "download", lambda fid: b.getvalue())
+    n = len(e.st["queue"])
+    e.photo_post({"text": "Schwimmoper wird 70, die Initiatoren Vincent Stange und Julika Bosch", "photo_id": "x"})
+    assert len(e.st["queue"]) == n, "ohne Fotograf kein Post"
+    e.photo_post({"text": "Schwimmoper wird 70, die Initiatoren Vincent Stange und Julika Bosch @schwimm_oper",
+                  "photo_id": "x"})
+    q = e.st["queue"][-1]
+    assert q["idea"]["credit"] == "foto: @schwimm_oper" and q["idea"]["foto_url"]

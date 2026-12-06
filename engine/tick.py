@@ -516,6 +516,9 @@ class Engine:
             if ev["type"] == "revise":
                 self.step("überarbeiten", self.revise, ev)
                 continue
+            if ev["type"] == "photo_post":
+                self.step("fotopost", self.photo_post, ev)
+                continue
             if ev["type"] == "command" and ev["cmd"] == "jetzt":
                 self.post_now()
                 continue
@@ -1372,6 +1375,28 @@ class Engine:
         self._slides[q["id"]] = [render.jpeg(im, 80) for im in imgs[1:]]
         self.decide(q, pkg, credit)
 
+    def photo_post(self, ev):
+        """Du schickst ein Foto mit Text: daraus wird ein Post mit genau diesem Foto. Fotograf als @name im Text
+        (oder „eigenes foto“ = ohne Nachweis)."""
+        text = ev.get("text") or ""
+        h = re.search(r"@([A-Za-z0-9._]{2,30})", text)
+        eigen = re.search(r"eigene?s? foto|ohne (credit|nachweis)", text, re.I)
+        if not (h or eigen):
+            self.tg.say("Foto ist angekommen, aber von wem ist es? Schick es bitte nochmal mit dem @Instagram-Namen des "
+                        "Fotografen in der Bildunterschrift (oder „eigenes foto“). Ohne Nachweis poste ich kein fremdes Foto.")
+            return
+        if len(re.sub(r"@\S+|eigene?s? foto", "", text).strip()) < 15:
+            self.tg.say("Schreib mir noch kurz in die Bildunterschrift, worum es geht – daraus mache ich den Post.")
+            return
+        data = self.tg.download(ev["photo_id"])
+        url = self.store.media(f"{int(self.ts())}-fotopost.jpg", data)
+        credit = f"foto: @{h.group(1)}" if h else None
+        qid = self.enqueue("idee", idea={"idee_von_jd": text, "foto_url": url, "credit": credit,
+                                         "tag_user": h.group(1) if h else ""}, priority=True)
+        self.st["queue"][-1].update(sofort=True, kat="info")
+        self.tg.say("Danke! Ich baue daraus einen Post mit deinem Foto und schicke dir gleich die Vorschau.")
+        self.log(f"fotopost: {qid}")
+
     def remake(self, e):
         """Einen schon geposteten Beitrag komplett neu machen (gleiche Meldung, neu geschrieben und gestaltet) –
         mit dem Hinweis der Redaktion. Der alte Post bleibt online, bis du ihn in der App löschst."""
@@ -1673,6 +1698,16 @@ class Engine:
         """Reihenfolge: freigegebenes Bild aus der Meldung → freies Foto (Commons) → keins (Typo).
         Hat ein Account ein passendes Bild ohne Freigabe, kommt eine Foto-Anfrage an dich."""
         import io
+        idea = q.get("idea") if isinstance(q.get("idea"), dict) else {}
+        if idea.get("foto_url"):                  # Foto, das du geschickt hast: genau das nehmen
+            try:
+                photo = Image.open(io.BytesIO(self.fetch_bytes(idea["foto_url"]))).convert("RGB")
+                if idea.get("tag_user"):
+                    q["tag_user"] = idea["tag_user"]
+                pkg["fotoslide"] = True
+                return photo, idea.get("credit")
+            except Exception as e:      # noqa: BLE001
+                self.log(f"fotopost: Foto nicht lesbar ({str(e)[:60]})")
         items = self.material(q).get("meldungen", []) if q.get("story") else []
         nie = [x.lower() for x in self.cfg.get("keine_fotos", [])]
         artikel = []        # Bilder aus den Meldungen – gehen wie alle anderen durch die Bildredaktion (kein Blindgriff)
