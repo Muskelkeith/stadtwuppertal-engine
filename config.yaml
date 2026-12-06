@@ -134,3 +134,14 @@ foto_hashtags: [wuppertal, meinwuppertal]
 primaerquellen: [Polizei Wuppertal, Feuerwehr Wuppertal, Stadt Wuppertal, Oberbürgermeisterin, scherffmiriam, WSW,
                  Autobahn GmbH, Deutscher Wetterdienst, Uni Wuppertal, Pina Bausch, Tanztheater, Utopiastadt,
                  Wuppertal Live, Community & Solidarity, BIPoC-Referat, Queering the City]
+
+# Hashtag-Wache: alle 6 Stunden abfragen, Funde verschlüsselt in den Branch `wache`.
+# ~ = nur Beiträge, deren Text eines der Filterwörter enthält. Max. 24 Hashtags (Meta: 30 pro Woche fürs ganze Konto).
+wache:
+  hashtags: [frankzappel, frank_zappel, fzgraffiti, zappelgraffiti, raphaelmohr, ripraphael, ripraffi, ripzappel,
+             ripfrankzappel, ripmuse, lyps, lypz, lypscrew, lypzcrew, muselyps, muselypz, zippolyps,
+             "~graffitiwuppertal", "~wuppertalgraffiti", "~streetartwuppertal", "~graffitikoeln", "~colognegraffiti",
+             "~graffitinrw", "~restinpaint"]
+  filter: [muse, zippo, zappel, raphael, raffi, raphi, mohr, lyps, lypz, rip, r.i.p, rest in, ruhe in frieden,
+           in memoriam, memorial, gedenk, für immer, forever, descansa, saudade]
+  profile: [frank_zappel, frankzappelklemans]

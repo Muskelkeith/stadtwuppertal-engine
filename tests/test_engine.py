@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from pathlib import Path
 
 from engine import sources
 from engine.config import Secrets, load_config
@@ -991,12 +992,10 @@ def test_wache_konfig_und_funde_per_telegram(env):
     assert not errs, errs
     w = e.st["wache"]
     assert w["tags"] == ["testtag"] and w["accounts"] == ["testprofil"]
-    texts = [x[1] for x in e.tg.outbox if x[0] == "text"]
-    assert any("https://www.instagram.com/p/AAA/" in t and "https://www.instagram.com/p/BBB/" in t for t in texts), texts
-    # zweiter Lauf kurz danach: nichts doppelt, nichts neu
+    links = [f["link"] for f in w["funde"]]
+    assert "https://www.instagram.com/p/AAA/" in links and "https://www.instagram.com/p/BBB/" in links
     e, errs = run(t0 + timedelta(hours=7))
-    assert not any("p/AAA" in x[1] for x in e.tg.outbox if x[0] == "text")
-    assert len(e.st["wache"]["funde"]) == 2
+    assert len(e.st["wache"]["funde"]) == 2, "nichts doppelt"
 
 
 def test_wache_meldet_instagram_login_weg(env):
@@ -1005,4 +1004,45 @@ def test_wache_meldet_instagram_login_weg(env):
     graph.refresh_token = lambda: None
     e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ), inbox=[{"type": "command", "cmd": "wache", "text": "#x"}])
     assert not errs, errs
-    assert any("Facebook-Login-Weg" in x[1] for x in e.tg.outbox if x[0] == "text")
+    assert any("geht gerade NICHT" in x[1] for x in e.tg.outbox if x[0] == "text")
+
+
+def test_wache_gefilterte_hashtags_und_grenze(env):
+    run, graph, store, feed = env
+    graph.hashtag = {"breit": [{"id": "x1", "permalink": "https://www.instagram.com/p/X1/", "caption": "Neue Wand am Bahnhof"},
+                               {"id": "x2", "permalink": "https://www.instagram.com/p/X2/", "caption": "RIP Muse, für immer"}]}
+    viele = " ".join(f"#t{i}" for i in range(40))
+    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ),
+                  inbox=[{"type": "command", "cmd": "wache", "text": f"~#breit {viele} filter: muse, zippo"}])
+    assert not errs, errs
+    w = e.st["wache"]
+    assert len(w["tags"]) == e.WACHE_MAX_TAGS <= 26 and w["gefiltert"] == ["breit"] and w["filter"] == ["muse", "zippo"]
+    links = [f["link"] for f in w["funde"]]
+    assert "https://www.instagram.com/p/X2/" in links and "https://www.instagram.com/p/X1/" not in links
+    assert "Nicht übernommen" in " ".join(x[1] for x in e.tg.outbox if x[0] == "text")
+
+
+def test_wache_liste_aus_config_und_verschluesselter_export(env, monkeypatch, tmp_path):
+    import base64, json as _j
+    from cryptography.fernet import Fernet
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    run, graph, store, feed = env
+    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub = Path(__file__).resolve().parent.parent / "data" / "wache_pub.pem"
+    alt = pub.read_bytes()
+    pub.write_bytes(k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    pushed = {}
+    store._push_orphan = lambda branch, files, msg: pushed.update({branch: files})
+    try:
+        tag = load_config()["wache"]["hashtags"][0]
+        graph.hashtag = {tag: [{"id": "z1", "permalink": "https://www.instagram.com/p/Z1/", "caption": "RIP"}]}
+        e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ))
+        assert not errs, errs
+        assert tag in e.st["wache"]["tags"] and len(e.st["wache"]["tags"]) <= e.WACHE_MAX_TAGS
+        blob = _j.loads(pushed["wache"]["funde.enc"])
+        fk = k.decrypt(base64.b64decode(blob["key"]), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        body = _j.loads(Fernet(fk).decrypt(blob["data"].encode()))
+        assert body["modus"] == "ok" and body["funde"][0]["link"] == "https://www.instagram.com/p/Z1/"
+    finally:
+        pub.write_bytes(alt)
