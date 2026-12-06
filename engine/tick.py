@@ -1795,6 +1795,8 @@ class Engine:
         plan, filt, profile, seiten = self._wache_plan(w)
         seen, neu, fehler, abgefragt = set(w["seen"]), [], [], []
         medien: dict = {}
+        nach: dict = {}
+        bild_ids = set(w.setdefault("bild_ids", []))
         stopp = False
         for tag, breit, eigene in plan:
             if stopp:
@@ -1814,6 +1816,8 @@ class Engine:
                     break
                 for m in media:
                     mid = m.get("id")
+                    if mid and mid in seen and mid not in bild_ids:
+                        nach.setdefault(mid, m)          # schon gefunden, aber noch ohne Bild: Bild nachholen
                     if not mid or mid in seen:
                         continue
                     if breit and not self._wache_passt(tag, m.get("caption"), filt, eigene):
@@ -1829,19 +1833,29 @@ class Engine:
                 fehler.append(f"@{acc}: {str(e)[:120]}")
                 continue
             for m in (bd.get("media") or {}).get("data", []):
+                if m.get("id") and m["id"] in seen and m["id"] not in bild_ids:
+                    nach.setdefault(m["id"], m)
                 if m.get("id") and m["id"] not in seen:
                     seen.add(m["id"])
                     medien[m["id"]] = m
                     neu.append({"id": m["id"], "quelle": f"@{acc}", "link": m.get("permalink", ""),
                                 "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
-        bilder = {}
-        for f in neu[-self.WACHE_MAX_BILDER:]:      # Bildlinks laufen bei Meta ab: jetzt holen, solange sie gelten
-            b = self._wache_bild(medien.get(f["id"]) or {})
-            if b:
-                bilder[f["id"]] = b
-                f["bild"] = 1
-        w["seen"] = list(seen)[-8000:]
+        # Bildlinks laufen bei Meta ab: jetzt holen, solange sie gelten. Zuerst Posts, die ihn beim Namen nennen,
+        # dann solche mit Graffiti-Bezug; fremde Posts (Musik, Mode …) bekommen kein Bild.
         w["funde"] = (w["funde"] + neu)[-1500:]
+        nach_id = {f["id"]: f for f in w["funde"]}
+        kand = [(self._wache_wert(m.get("caption")), m.get("timestamp", ""), mid, m)
+                for mid, m in list(medien.items()) + [(i, m) for i, m in nach.items() if i in nach_id]]
+        kand = sorted((k for k in kand if k[0] > 0), key=lambda k: (k[0], k[1]), reverse=True)
+        bilder = {}
+        for _, _, mid, m in kand[:self.WACHE_MAX_BILDER]:
+            b = self._wache_bild(m)
+            if b and mid in nach_id:
+                bilder[mid] = b
+                nach_id[mid]["bild"] = 1
+                bild_ids.add(mid)
+        w["bild_ids"] = list(bild_ids)[-3000:]
+        w["seen"] = list(seen)[-8000:]
         w["abfragen"] = {t: ts for t, ts in w["abfragen"].items() if self.ts() - ts < 30 * 86400}
         w["letzte"] = {"ts": self.ts(), "tags": abgefragt, "fehler": fehler[:15], "neu": len(neu)}
         if fehler:
@@ -1849,7 +1863,18 @@ class Engine:
         modus = "ok" if (neu or not fehler or len(fehler) < len(abgefragt) + len(profile)) else "fehler"
         self.step("wache-export", self._wache_export, w, modus, fehler, bilder)
 
-    WACHE_MAX_BILDER = 60
+    WACHE_MAX_BILDER = 120
+
+    @staticmethod
+    def _wache_wert(caption) -> int:
+        """2 = nennt ihn (Zappel, Raphael/Raffi/Raphi Mohr, Muse/Zippo mit LYPS/LYPZ); 1 = Graffiti-Bezug; 0 = sonst."""
+        t = (caption or "").lower()
+        if re.search(r"zappel|raphael mohr|raffi mohr|raphi mohr", t) or (
+                re.search(r"\b(muse|zippo|raffi|raphi)\b", t) and re.search(r"\blyp[sz]?\b", t)):
+            return 2
+        if re.search(r"graff|writer|writing|piece|spray|streetart|street art|mural|wandbild|train|bombing|hall of fame|\bwand\b|\bwall\b", t):
+            return 1
+        return 0
     WACHE_BILD_TAGE = 21
 
     def _wache_bild(self, m: dict) -> bytes | None:

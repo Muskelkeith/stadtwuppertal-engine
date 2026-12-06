@@ -1137,19 +1137,53 @@ def test_wache_export_mit_bildern_und_uebernahme(env, monkeypatch, tmp_path):
     monkeypatch.setattr(Engine, "_wache_bild", lambda self, m: _jpeg(300, 200) if m.get("media_url") else None)
     try:
         kern0 = load_config()["wache"]["kern"][0]
-        graph.hashtag = {kern0: [{"id": "b1", "permalink": "https://www.instagram.com/p/B1/", "caption": "RIP",
+        graph.hashtag = {kern0: [{"id": "b1", "permalink": "https://www.instagram.com/p/B1/", "caption": "RIP Frank Zappel",
                                   "media_type": "IMAGE", "media_url": "https://cdn/x.jpg"},
-                                 {"id": "b2", "permalink": "https://www.instagram.com/p/B2/", "caption": "RIP"}]}
+                                 {"id": "b2", "permalink": "https://www.instagram.com/p/B2/", "caption": "RIP"},
+                                 {"id": "b3", "permalink": "https://www.instagram.com/p/B3/", "caption": "Familienurlaub",
+                                  "media_type": "IMAGE", "media_url": "https://cdn/y.jpg"}]}
         e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ))
         assert not errs, errs
         files = pushed["wache"]
-        assert "bilder/b1.enc" in files and "bilder/b2.enc" not in files
+        assert "bilder/b1.enc" in files and "bilder/b2.enc" not in files and "bilder/b3.enc" not in files
         assert dec(files["bilder/b1.enc"])[:2] == b"\xff\xd8"
         body = _j.loads(dec(files["funde.enc"]))
-        assert {f["id"]: f.get("bild") for f in body["funde"]} == {"b1": 1, "b2": None}
+        assert {f["id"]: f.get("bild") for f in body["funde"]} == {"b1": 1, "b2": None, "b3": None}
         # zweiter Export: altes Bild b1 bleibt drin, Unbekanntes fällt raus
         (tmp_path / "bilder" / "b1.enc").write_bytes(files["bilder/b1.enc"])
         e._wache_export(e.st["wache"], "ok")
         assert "bilder/b1.enc" in pushed["wache"] and "bilder/fremd.enc" not in pushed["wache"] and "bilder/alt1.enc" not in pushed["wache"]
     finally:
         pub.write_bytes(alt)
+
+
+def test_wache_wert():
+    assert Engine._wache_wert("erinnerung an frank zappel") == 2
+    assert Engine._wache_wert("RIP Muse #lyps") == 2
+    assert Engine._wache_wert("#graffiti #lypscrew") == 1
+    assert Engine._wache_wert("Shingo Suzuki L.Y.P.S live") == 0
+    assert Engine._wache_wert(None) == 0
+
+
+def test_wache_bild_nachholen(env, monkeypatch):
+    run, graph, store, feed = env
+    pushed = {}
+    store._push_orphan = lambda branch, files, msg: pushed.update({branch: dict(files)})
+    store._clone = lambda branch: None
+    holt = []
+    monkeypatch.setattr(Engine, "_wache_bild", lambda self, m: (holt.append(m.get("id")), _jpeg(200, 100))[1] if m.get("media_url") else None)
+    monkeypatch.setattr(Engine, "_wache_export", lambda self, w, modus, fehler=(), bilder=None: pushed.update({"b": dict(bilder or {}), "w": w}))
+    kern0 = load_config()["wache"]["kern"][0]
+    # erster Lauf: Post ohne Bildlink (z. B. Karussell ohne children)
+    graph.hashtag = {kern0: [{"id": "n1", "permalink": "https://www.instagram.com/p/N1/", "caption": "frank zappel wand"}]}
+    e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ))
+    assert not errs, errs
+    assert pushed["b"] == {} and holt == []
+    # sechs Stunden später taucht er mit Bildlink wieder auf: Bild wird nachgeholt, Fund bekommt bild = 1
+    graph.hashtag = {kern0: [{"id": "n1", "permalink": "https://www.instagram.com/p/N1/", "caption": "frank zappel wand",
+                              "media_type": "IMAGE", "media_url": "https://cdn/n1.jpg"}]}
+    e, errs = run(datetime(2026, 12, 6, 16, 30, tzinfo=TZ))
+    assert not errs, errs
+    assert "n1" in pushed["b"] and holt == ["n1"]
+    assert [f.get("bild") for f in pushed["w"]["funde"] if f["id"] == "n1"] == [1]
+    assert len([f for f in pushed["w"]["funde"] if f["id"] == "n1"]) == 1
