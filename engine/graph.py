@@ -9,6 +9,10 @@ import requests
 BASE = "https://graph.facebook.com"
 IG_BASE = "https://graph.instagram.com"
 MEDIA_FIELDS = "id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count"
+HASHTAG_FIELDS = "id,caption,media_type,media_url,permalink,like_count,comments_count,timestamp"
+# Karussells haben laut Meta kein media_url, nur children. Lehnt Meta das verschachtelte Feld ab,
+# geht es ohne weiter (dann eben ohne Bild bei Karussells).
+KINDER = ",children{media_type,media_url}"
 
 
 class GraphError(RuntimeError):
@@ -24,6 +28,7 @@ class GraphClient:
         self.ig_login = token.startswith("IG")
         self.base = f"{IG_BASE if self.ig_login else BASE}/{version}"
         self.http = session or requests.Session()
+        self.kinder_ok = True
 
     def _req(self, method: str, path: str, **params):
         params["access_token"] = self.token
@@ -34,6 +39,17 @@ class GraphClient:
         if r.status_code >= 400 or "error" in data:
             raise GraphError(f"{method} {path}: {data.get('error', r.text)}")
         return data
+
+    def _req_kinder(self, path: str, fields: str, **params):
+        """GET mit children-Feld; wenn Meta das ablehnt, einmal ohne und für den Rest des Laufs merken."""
+        if self.kinder_ok:
+            try:
+                return self._req("GET", path, fields=fields.replace("{KINDER}", KINDER), **params)
+            except GraphError as e:
+                if "children" not in str(e) and "(#100)" not in str(e):
+                    raise
+                self.kinder_ok = False
+        return self._req("GET", path, fields=fields.replace("{KINDER}", ""), **params)
 
     # ── Einrichtung ─────────────────────────────────────────
     def discover_ig_user(self) -> tuple[str, str]:
@@ -82,9 +98,9 @@ class GraphClient:
         if self.ig_login:
             raise GraphError("Account-Beobachtung braucht den Facebook-Login-Weg")
         u = username.lstrip("@")
-        fields = (f"business_discovery.username({u}){{username,name,followers_count,media_count,"
-                  f"media.limit({limit}){{id,caption,like_count,comments_count,timestamp,permalink,media_type,media_url}}}}")
-        return self._req("GET", self.ig, fields=fields).get("business_discovery", {})
+        fields = (f"business_discovery.username({u}){{{{username,name,followers_count,media_count,"
+                  f"media.limit({limit}){{{{id,caption,like_count,comments_count,timestamp,permalink,media_type,media_url{{KINDER}}}}}}}}}}")
+        return self._req_kinder(self.ig, fields.format(KINDER="{KINDER}")).get("business_discovery", {})
 
     def oembed_author(self, permalink: str) -> str | None:
         """Wer hat den Post gemacht? Metas oEmbed liefert den Namen, den die Hashtag-Suche verschweigt."""
@@ -101,8 +117,7 @@ class GraphClient:
         if self.ig_login:
             raise GraphError("(#10) Hashtag-Suche braucht den Facebook-Login-Weg")
         hid = self._req("GET", "ig_hashtag_search", user_id=self.ig, q=tag.lstrip("#"))["data"][0]["id"]
-        return self._req("GET", f"{hid}/{edge}", user_id=self.ig, limit=limit,
-                         fields="id,caption,media_type,media_url,permalink,like_count,comments_count,timestamp").get("data", [])
+        return self._req_kinder(f"{hid}/{edge}", HASHTAG_FIELDS + "{KINDER}", user_id=self.ig, limit=limit).get("data", [])
 
     def hashtag_media_pages(self, tag: str, edge: str = "recent_media", pages: int = 1, limit: int = 50) -> list[dict]:
         """Wie hashtag_media, aber über mehrere Seiten (für breite Hashtags). Zählt bei Meta als ein Hashtag."""
@@ -111,11 +126,10 @@ class GraphClient:
         hid = self._req("GET", "ig_hashtag_search", user_id=self.ig, q=tag.lstrip("#"))["data"][0]["id"]
         out, after = [], None
         for _ in range(max(1, pages)):
-            params = {"user_id": self.ig, "limit": limit,
-                      "fields": "id,caption,media_type,media_url,permalink,like_count,comments_count,timestamp"}
+            params = {"user_id": self.ig, "limit": limit}
             if after:
                 params["after"] = after
-            d = self._req("GET", f"{hid}/{edge}", **params)
+            d = self._req_kinder(f"{hid}/{edge}", HASHTAG_FIELDS + "{KINDER}", **params)
             out += d.get("data", [])
             pg = d.get("paging") or {}
             after = (pg.get("cursors") or {}).get("after")

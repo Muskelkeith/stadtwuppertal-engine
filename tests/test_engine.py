@@ -1084,3 +1084,72 @@ def test_wache_uebergang_von_erster_version_zaehlt_alte_abfragen(env):
     e.run_wache()
     neu = {tag for tag, _, _ in graph.hashtag_calls[vorher:]}
     assert not neu, f"Budget war durch die alte Version belegt, trotzdem abgefragt: {neu}"
+
+
+def _jpeg(w=1600, h=1000):
+    import io
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (w, h), (200, 30, 60)).save(b, "JPEG"); return b.getvalue()
+
+
+def test_wache_bild_klein_und_karussell():
+    import io
+    from PIL import Image
+    class R:
+        def __init__(s, c, st=200): s.content, s.status_code = c, st
+    class H:
+        def __init__(s): s.urls = []
+        def get(s, u, timeout=0): s.urls.append(u); return R(_jpeg()) if "ok" in u else R(b"", 403)
+    e = Engine.__new__(Engine); e.http = H(); e.log = lambda *a: None
+    b = e._wache_bild({"id": "1", "media_type": "IMAGE", "media_url": "https://cdn/ok.jpg"})
+    im = Image.open(io.BytesIO(b)); assert max(im.size) == 720 and im.format == "JPEG"
+    k = e._wache_bild({"id": "2", "media_type": "CAROUSEL_ALBUM",
+                       "children": {"data": [{"media_type": "IMAGE", "media_url": "https://cdn/ok2.jpg"}]}})
+    assert k and e.http.urls[-1] == "https://cdn/ok2.jpg"
+    assert e._wache_bild({"id": "3", "media_type": "IMAGE", "media_url": "https://cdn/weg.jpg"}) is None
+    assert e._wache_bild({"id": "4", "media_type": "CAROUSEL_ALBUM"}) is None
+    assert e._wache_bild({"id": "5", "media_type": "IMAGE", "media_url": "http://unsicher/ok.jpg"}) is None
+
+
+def test_wache_export_mit_bildern_und_uebernahme(env, monkeypatch, tmp_path):
+    import base64, json as _j
+    from cryptography.fernet import Fernet
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    run, graph, store, feed = env
+    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub = Path(__file__).resolve().parent.parent / "data" / "wache_pub.pem"
+    alt = pub.read_bytes()
+    pub.write_bytes(k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    dec = lambda raw: (lambda b: Fernet(k.decrypt(base64.b64decode(b["key"]), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),
+                       algorithm=hashes.SHA256(), label=None))).decrypt(b["data"].encode()))(_j.loads(raw))
+    pushed = {}
+    store._push_orphan = lambda branch, files, msg: pushed.update({branch: dict(files)})
+    # Stand im Branch: ein frisches altes Bild (wird übernommen) und ein unbekanntes (fällt weg)
+    (tmp_path / "bilder").mkdir()
+    (tmp_path / "bilder" / "alt1.enc").write_bytes(b"ALT")
+    (tmp_path / "bilder" / "fremd.enc").write_bytes(b"X")
+    kopie = tmp_path.parent / "kopie_wache"
+    def klon(branch):
+        import shutil
+        shutil.copytree(tmp_path, kopie, dirs_exist_ok=True); return kopie
+    store._clone = klon
+    monkeypatch.setattr(Engine, "_wache_bild", lambda self, m: _jpeg(300, 200) if m.get("media_url") else None)
+    try:
+        kern0 = load_config()["wache"]["kern"][0]
+        graph.hashtag = {kern0: [{"id": "b1", "permalink": "https://www.instagram.com/p/B1/", "caption": "RIP",
+                                  "media_type": "IMAGE", "media_url": "https://cdn/x.jpg"},
+                                 {"id": "b2", "permalink": "https://www.instagram.com/p/B2/", "caption": "RIP"}]}
+        e, errs = run(datetime(2026, 12, 6, 10, 0, tzinfo=TZ))
+        assert not errs, errs
+        files = pushed["wache"]
+        assert "bilder/b1.enc" in files and "bilder/b2.enc" not in files
+        assert dec(files["bilder/b1.enc"])[:2] == b"\xff\xd8"
+        body = _j.loads(dec(files["funde.enc"]))
+        assert {f["id"]: f.get("bild") for f in body["funde"]} == {"b1": 1, "b2": None}
+        # zweiter Export: altes Bild b1 bleibt drin, Unbekanntes fällt raus
+        (tmp_path / "bilder" / "b1.enc").write_bytes(files["bilder/b1.enc"])
+        e._wache_export(e.st["wache"], "ok")
+        assert "bilder/b1.enc" in pushed["wache"] and "bilder/fremd.enc" not in pushed["wache"] and "bilder/alt1.enc" not in pushed["wache"]
+    finally:
+        pub.write_bytes(alt)

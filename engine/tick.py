@@ -1794,6 +1794,7 @@ class Engine:
             return
         plan, filt, profile, seiten = self._wache_plan(w)
         seen, neu, fehler, abgefragt = set(w["seen"]), [], [], []
+        medien: dict = {}
         stopp = False
         for tag, breit, eigene in plan:
             if stopp:
@@ -1818,6 +1819,7 @@ class Engine:
                     if breit and not self._wache_passt(tag, m.get("caption"), filt, eigene):
                         continue
                     seen.add(mid)
+                    medien[mid] = m
                     neu.append({"id": mid, "quelle": f"#{tag}", "link": m.get("permalink", ""),
                                 "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
         for acc in ([] if stopp else profile):
@@ -1829,8 +1831,15 @@ class Engine:
             for m in (bd.get("media") or {}).get("data", []):
                 if m.get("id") and m["id"] not in seen:
                     seen.add(m["id"])
+                    medien[m["id"]] = m
                     neu.append({"id": m["id"], "quelle": f"@{acc}", "link": m.get("permalink", ""),
                                 "caption": (m.get("caption") or "")[:600], "zeit": m.get("timestamp", ""), "ts": self.ts()})
+        bilder = {}
+        for f in neu[-self.WACHE_MAX_BILDER:]:      # Bildlinks laufen bei Meta ab: jetzt holen, solange sie gelten
+            b = self._wache_bild(medien.get(f["id"]) or {})
+            if b:
+                bilder[f["id"]] = b
+                f["bild"] = 1
         w["seen"] = list(seen)[-8000:]
         w["funde"] = (w["funde"] + neu)[-1500:]
         w["abfragen"] = {t: ts for t, ts in w["abfragen"].items() if self.ts() - ts < 30 * 86400}
@@ -1838,9 +1847,59 @@ class Engine:
         if fehler:
             self.log("wache: " + " | ".join(fehler)[:300])
         modus = "ok" if (neu or not fehler or len(fehler) < len(abgefragt) + len(profile)) else "fehler"
-        self.step("wache-export", self._wache_export, w, modus, fehler)
+        self.step("wache-export", self._wache_export, w, modus, fehler, bilder)
 
-    def _wache_export(self, w, modus, fehler=()):
+    WACHE_MAX_BILDER = 60
+    WACHE_BILD_TAGE = 21
+
+    def _wache_bild(self, m: dict) -> bytes | None:
+        """Vorschaubild eines Posts als kleines JPEG (max. 720 px). Video: ein Standbild per ffmpeg.
+        Karussell: das erste Element. Fehlt etwas oder klappt es nicht: None, der Fund bleibt trotzdem."""
+        import io
+        typ, url = m.get("media_type"), m.get("media_url")
+        if typ == "CAROUSEL_ALBUM" or not url:
+            kids = (m.get("children") or {}).get("data") or []
+            k = next((c for c in kids if c.get("media_url")), None)
+            if not k:
+                return None
+            typ, url = k.get("media_type"), k.get("media_url")
+        if not str(url).startswith("https://"):
+            return None
+        try:
+            if typ == "VIDEO":
+                import subprocess
+                import imageio_ffmpeg
+                r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-ss", "0.5", "-i", url,
+                                    "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+                                   capture_output=True, timeout=60)
+                raw = r.stdout
+            else:
+                resp = self.http.get(url, timeout=30)
+                if resp.status_code != 200 or len(resp.content) > 25_000_000:
+                    return None
+                raw = resp.content
+            im = Image.open(io.BytesIO(raw)).convert("RGB")
+            im.thumbnail((720, 720))
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=80, optimize=True, progressive=True)
+            return out.getvalue()
+        except Exception as e:      # noqa: BLE001
+            self.log(f"wache-bild {m.get('id')}: {str(e)[:100]}")
+            return None
+
+    def _wache_enc(self, raw: bytes) -> bytes:
+        """Hybrid verschlüsseln: zufälliger Fernet-Schlüssel, der mit dem öffentlichen RSA-Schlüssel eingepackt wird."""
+        import base64
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+        pub = Path(__file__).resolve().parent.parent / "data" / "wache_pub.pem"
+        key = Fernet.generate_key()
+        pk = serialization.load_pem_public_key(pub.read_bytes())
+        ek = pk.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        return json.dumps({"v": 1, "key": base64.b64encode(ek).decode(), "data": Fernet(key).encrypt(raw).decode()}).encode()
+
+    def _wache_export(self, w, modus, fehler=(), bilder=None):
         """Funde verschlüsselt (öffentlicher Schlüssel im Repo) in den Branch `wache` legen. Nur wer den
         privaten Schlüssel hat, kann sie lesen; dort holt die Recherche sie automatisch ab."""
         if not hasattr(self.store, "_push_orphan"):
@@ -1848,18 +1907,25 @@ class Engine:
         pub = Path(__file__).resolve().parent.parent / "data" / "wache_pub.pem"
         if not pub.exists():
             return
-        import base64
-        from cryptography.fernet import Fernet
-        from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.asymmetric import padding
-        key = Fernet.generate_key()
-        pk = serialization.load_pem_public_key(pub.read_bytes())
-        ek = pk.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
         body = json.dumps({"stand": self.now().isoformat(timespec="minutes"), "modus": modus, "fehler": list(fehler)[:20],
                            "abgefragt": (w.get("letzte") or {}).get("tags", []), "funde": w.get("funde", [])[-1500:]},
                           ensure_ascii=False).encode("utf-8")
-        out = json.dumps({"v": 1, "key": base64.b64encode(ek).decode(), "data": Fernet(key).encrypt(body).decode()})
-        self.store._push_orphan("wache", {"funde.enc": out.encode()}, "wache")
+        files = {"funde.enc": self._wache_enc(body)}
+        # Bilder der letzten Wochen mitnehmen (der Branch wird jedes Mal neu geschrieben); ältere sind längst abgeholt
+        frisch = {f["id"] for f in w.get("funde", []) if f.get("bild") and self.ts() - f.get("ts", 0) < self.WACHE_BILD_TAGE * 86400}
+        alt = self.store._clone("wache") if hasattr(self.store, "_clone") else None
+        if alt:
+            try:
+                for p in (alt / "bilder").glob("*.enc"):
+                    if p.stem in frisch:
+                        files[f"bilder/{p.stem}.enc"] = p.read_bytes()
+            finally:
+                import shutil
+                shutil.rmtree(alt, ignore_errors=True)
+        for mid, raw in (bilder or {}).items():
+            if re.fullmatch(r"[0-9A-Za-z_]+", str(mid)):
+                files[f"bilder/{mid}.enc"] = self._wache_enc(raw)
+        self.store._push_orphan("wache", files, "wache")
 
     def refresh_tagpool(self):
         """Alle 6 Stunden: öffentliche Fotos unter #wuppertal/#meinwuppertal merken – Fundus für Wuppertal-Motive."""
