@@ -378,6 +378,17 @@ JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|ort
 "dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"]}}]}}"""
         return self.llm.ask("pool", system, prompt, tier="write")
 
+    def reel_check(self, pkg: dict) -> dict:
+        """Hat dieses Reel einen Punkt? Lieber kein Reel als KI-Slop."""
+        txt = {k: pkg.get(k) for k in ("hook", "schild", "reel")}
+        prompt = f"""Prüfe streng, ob aus diesem Material ein Reel werden soll. Ein Reel (nur Text-Animation und Bilder, kein
+Ton) muss knallen: Es erzählt etwas Konkretes, Überraschendes oder Nützliches, jeder Kasten bringt einen neuen Fakt
+oder eine Wendung, am Ende weiß man mehr oder lacht. NICHT: bloße Frage an die Leute, Stimmung ohne Fakten, Wiederholung
+des Hooks, Allgemeinplätze („welcher Stand kriegt dich?“). Würde jemand das bis zum Ende ansehen und teilen?
+Material: {json.dumps(txt, ensure_ascii=False)[:3500]}
+JSON: {{"score": 1-10, "punkt": "in einem Satz: was ist der Punkt?", "fehlt": "kurz"}}"""
+        return self.llm.ask("reelcheck", VOICE, prompt, tier="write")
+
     def rubrik_check(self, pkg: dict, heute: str) -> dict:
         """Eigene, schnelle Prüfung: Welche Rubrik passt? Der Schreiber vergisst es zu oft."""
         txt = {k: pkg.get(k) for k in ("hook", "kern", "schild", "slides", "caption")}
@@ -513,6 +524,8 @@ def stub(task: str, prompt: str):
                            "risk": "gruen"} for n, i in enumerate(ids)]}
     if task == "bildwahl":
         return {"nr": 1, "warum": "test", "bildtext": "", "zeigen": True}
+    if task == "reelcheck":
+        return {"score": 9, "punkt": "test", "fehlt": ""}
     if task == "rubrikcheck":
         return {"rubric": "history" if ("gestorben" in prompt or "1987" in prompt) else "", "warum": "test"}
     if task == "aendern":

@@ -64,11 +64,29 @@ def palette(rubric: str, wagnis: bool = False, rnd: random.Random | None = None,
     return C[bgk], C[ink]
 
 
-def schild_colors(bg, ink):
-    """Das Schild ist zitronengelb – außer die Kachel ist selbst gelb, dann dreht es sich um."""
-    if bg == C["zitrone"]:
-        return bg, ink        # fg, bg
-    return cd.SCHILD_TXT, cd.SCHILD
+# Schildfarben, die zur jeweiligen Kachelfarbe passen (Schild-Hintergrund, Schild-Schrift). Nicht immer Gelb:
+# jeder Post bekommt eine passende Kombination, abgeleitet aus seiner Überschrift.
+SCHILD_PASST = {
+    "kirsche": [("zitrone", "brombeer"), ("bubblegum", "brombeer"), ("creme", "kirsche"), ("brombeer", "zitrone")],
+    "creme": [("zitrone", "brombeer"), ("kirsche", "creme"), ("bubblegum", "brombeer"), ("brombeer", "zitrone")],
+    "bubblegum": [("zitrone", "brombeer"), ("brombeer", "bubblegum"), ("kirsche", "creme"), ("creme", "kirsche")],
+    "zitrone": [("brombeer", "zitrone"), ("kirsche", "creme"), ("bubblegum", "brombeer")],
+    "brombeer": [("zitrone", "brombeer"), ("bubblegum", "brombeer"), ("kirsche", "creme"), ("creme", "brombeer")],
+}
+
+
+def schild_colors(bg, ink, key=""):
+    """Schildfarbe passend zur Kachel, je Post verschieden (key = Überschrift). Ohne key: klassisch Gelb."""
+    name = next((k for k, v in C.items() if tuple(v) == tuple(bg)), None)
+    opts = SCHILD_PASST.get(name)
+    if not opts:
+        return cd.SCHILD_TXT, cd.SCHILD
+    if not key:
+        sbg, sfg = opts[0]
+    else:
+        import zlib
+        sbg, sfg = opts[zlib.crc32(key.encode()) % len(opts)]
+    return C[sfg], C[sbg]        # fg, bg
 
 
 def fit_size(lines, max_w, max_h, top=300, low=110):
@@ -109,14 +127,14 @@ def cover(pkg: dict, photo: Image.Image | None = None, more: bool = False, wagni
             rail_ink, text_c = dark, C["creme"]
             ry = cd.rail(img, rail_ink, label, light, y0=_rail_y(h))
             hb, size = _hook(img, pkg["hook"], text_c, ry, hcolor=rail_ink, schild=_sch(pkg))
-            fg, sbg = schild_colors(light, rail_ink)
+            fg, sbg = schild_colors(light, rail_ink, " ".join(pkg.get("hook") or []))
             hint_bg, plate = rail_ink, light
         else:
             img = Image.new("RGB", (w, h), bg)
             ry = cd.rail(img, ink, label, bg, y0=_rail_y(h))
             hb, size = _hook(img, pkg["hook"], ink, ry, schild=_sch(pkg))
             rail_ink = ink
-            fg, sbg = schild_colors(bg, ink)
+            fg, sbg = schild_colors(bg, ink, " ".join(pkg.get("hook") or []))
             hint_bg, plate = bg, (ink if bg in (C["bubblegum"], C["zitrone"]) else None)
         hook_txt = " ".join(pkg.get("hook") or []).lower()
         def doppelt(t):      # Schild wiederholt nur, was in der Überschrift schon steht → weglassen

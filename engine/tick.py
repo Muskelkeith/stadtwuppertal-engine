@@ -1344,6 +1344,15 @@ class Engine:
         self.trim_slides(q, pkg)
         self.fix_rubric(q, pkg)
         if q["kind"] == "reel":
+            zuege = [t for t in (pkg.get("reel") or []) if t.get("lines") or t.get("text")]
+            try:
+                rc = self.brain.reel_check(pkg) if len(zuege) >= 3 else {"score": 0, "fehlt": "zu wenig Inhalt"}
+            except Exception as e:      # noqa: BLE001
+                rc = {"score": 0, "fehlt": str(e)[:60]}
+            if int(rc.get("score") or 0) < 8:
+                q["status"] = "dropped"
+                self.log(f"kein reel ({q['id']}): {rc.get('fehlt') or 'kein klarer Punkt'}")
+                return
             q["caption"] = self.caption(pkg, credit)
             return self.render_reel(q, photo)
         pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg, foto=photo is not None)

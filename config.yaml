@@ -163,5 +163,5 @@ wache:
            in memoriam, memorial, gedenk, für immer, forever, descansa, saudade]
   profile: [frank_zappel, frankzappelklemans]
 
-# Automatische Reels: aus, bis Musik, Voice-over und ein Konzept mit echtem Inhalt stehen
-reels_aktiv: false
+# Reels nur aus starken Karussells mit echtem Inhalt (Reel-Prüfung ≥ 8), kein Pflicht-Reel
+reels_aktiv: true
