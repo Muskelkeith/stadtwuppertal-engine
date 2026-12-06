@@ -143,7 +143,7 @@ primaerquellen: [Polizei Wuppertal, Feuerwehr Wuppertal, Stadt Wuppertal, Oberb�
 # ~tag:a|b = eigene Filterwörter nur für diesen Hashtag.
 wache:
   kern: [frankzappel, frank_zappel, fzgraffiti, raphaelmohr, ripraphael, ripraffi, ripraphi, ripzappel,
-         ripfrankzappel, ripmuse, lyps, lypz, lypscrew, lypzcrew]
+         ripfrankzappel, ripmuse, lyps, lypz, lypscrew, lypzcrew, zappel4ever, ingedenkenanzappel]
   rotation_tage: 1
   breit_seiten: 3
   rotation: [muselyps, muselypz, zippolyps, zippolypz, zappelgraffiti, frankzappelgraffiti, raffimohr, raphimohr,
