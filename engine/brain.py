@@ -257,14 +257,27 @@ JSON: {{"veraltet": bool, "ok": bool (false NUR bei rechtlichen Problemen oder w
 
 
     # ── 3b. Bildkontrolle (fertige Bilder ansehen) ──────────
-    def choose_photo(self, sheet_jpeg: bytes, pkg: dict, n: int) -> dict:
-        """Bildredaktion: welches der n Fotos (links→rechts nummeriert 1…n) passt als Hintergrund der Titelkachel?"""
-        prompt = f"""Titelkachel: «{' '.join(pkg.get('hook') or [])}» – {pkg.get('kern') or pkg.get('schild') or ''}
-Du siehst {n} Kandidaten für das Hintergrundfoto, nummeriert 1 bis {n} von links nach rechts.
-Nimm das Foto, das das Thema auf einen Blick zeigt und gut aussieht (wird eingefärbt, Schrift liegt oben drauf).
-Nicht nehmen: erkennbar eine andere Stadt (fremde Schilder, fremde Wahrzeichen), Menschen im Mittelpunkt, Unfälle,
-Gedenkstellen, Werbung, Logos, Text im Bild, leer oder langweilig. Passt keins wirklich: 0.
-JSON: {{"nr": 0-{n}, "warum": "kurz"}}"""
+    def choose_photo(self, sheet_jpeg: bytes, pkg: dict, n: int, quellen: list | None = None) -> dict:
+        """Bildredaktion: welches der n Fotos (links→rechts nummeriert 1…n) passt? Es kommt eingefärbt auf die
+        Titelkachel und meist zusätzlich unverfiltert auf eine eigene Fotokachel."""
+        quellen = quellen or ["frei"] * n
+        liste = ", ".join(f"{i + 1}: {'Foto aus dem Artikel zur Meldung' if q == 'artikel' else 'freies Foto (Wikimedia/Openverse/Hashtag)'}"
+                          for i, q in enumerate(quellen))
+        prompt = f"""Post: «{' '.join(pkg.get('hook') or [])}» – {pkg.get('kern') or pkg.get('schild') or ''}
+Du siehst {n} Kandidaten, nummeriert 1 bis {n} von links nach rechts. Herkunft: {liste}.
+Nimm das Foto, das wirklich ZEIGT, worum es geht (das Produkt, den Ort, das Gebäude, die Sache) und gut aussieht.
+Nicht nehmen: erkennbar eine andere Stadt, Unfälle, Gedenkstellen, Werbung, Logos, Text im Bild, leer, langweilig.
+MENSCHEN – streng:
+- Freie Fotos mit erkennbaren Menschen im Mittelpunkt: nie. Das sind fremde Leute, nicht die aus dem Post.
+- Geht es um eine bestimmte Person oder ein heikles Thema (Obdachlosigkeit, Armut, Krankheit, Sucht, Gewalt, Opfer,
+  Straftat): kein Foto, auf dem ein Mensch erkennbar ist – auch nicht aus dem Artikel, denn oft ist es ein Symbolbild
+  und wir würden einen Fremden als die Person ausgeben. Dann lieber den Ort oder die Sache (Parkhaus, Kältebus …) oder 0.
+- Nur ein Artikelfoto darf die Person aus dem Post zeigen, und nur bei harmlosen Themen (Läufer, Fahrer, Künstlerin).
+Passt keins wirklich: 0.
+bildtext: was auf dem Foto zu sehen ist, 2–5 Wörter, klein, sachlich („parkhaus am kasinokreisel“). Nur was du sicher
+siehst – nie einen Namen behaupten, den du nicht weißt. Unsicher: leer.
+zeigen: true, wenn das Foto gut genug ist, um es zusätzlich unverfiltert groß zu zeigen; false bei schwachen Fotos.
+JSON: {{"nr": 0-{n}, "warum": "kurz", "bildtext": "…", "zeigen": true}}"""
         return self.llm.ask_image("bildwahl", self.system, prompt, sheet_jpeg, tier="write", side=1600)
 
     def visual_check(self, sheet_jpeg: bytes, pkg: dict, kind: str) -> dict:
@@ -497,7 +510,7 @@ def stub(task: str, prompt: str):
                            "score": 8.5 if n == 0 else 5, "breaking": n == 0, "rubric": "news",
                            "risk": "gruen"} for n, i in enumerate(ids)]}
     if task == "bildwahl":
-        return {"nr": 1, "warum": "test"}
+        return {"nr": 1, "warum": "test", "bildtext": "", "zeigen": True}
     if task == "rubrikcheck":
         return {"rubric": "history" if ("gestorben" in prompt or "1987" in prompt) else "", "warum": "test"}
     if task == "aendern":

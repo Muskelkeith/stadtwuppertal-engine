@@ -99,6 +99,8 @@ def article_photo(html: str, medium: str) -> tuple[str | None, str | None]:
     who = " ".join((c.group(1) or c.group(2)).split())[:70] if c else ""
     if AGENTUR.search(who) or AGENTUR.search(m.group(1)):
         return None, "AGENTUR"
+    if re.search(r"symbol(bild|foto)|archiv(bild|foto)|pixabay|unsplash|pexels", who + " " + m.group(1), re.I):
+        return None, "SYMBOLBILD"       # zeigt nicht das, worum es geht
     who = re.split(r"\s{2,}|\.\s", who)[0].strip(" ,;") if who else ""
     return m.group(1), f"foto: {who} / {medium}" if who and medium.lower() not in who.lower() else f"foto: {who or medium}"
 

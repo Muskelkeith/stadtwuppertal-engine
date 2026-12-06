@@ -1187,3 +1187,15 @@ def test_wache_bild_nachholen(env, monkeypatch):
     assert "n1" in pushed["b"] and holt == ["n1"]
     assert [f.get("bild") for f in pushed["w"]["funde"] if f["id"] == "n1"] == [1]
     assert len([f for f in pushed["w"]["funde"] if f["id"] == "n1"]) == 1
+
+
+def test_fotokachel_zeigt_bild_unverfiltert_mit_nachweis():
+    from PIL import Image
+    from engine.design import render
+    ph = Image.new("RGB", (1200, 900), (30, 160, 60))
+    pkg = {"rubric": "news", "hook": ["test", "post."], "slides": [{"head": "a", "body": "b"}], "foto_text": "der ort"}
+    ims = render.carousel(pkg, ph, seed="x", credit="foto: @knipser")
+    assert len(ims) == 3
+    px = ims[1].getpixel((540, 600))
+    assert px[1] > 120 and px[0] < 90           # echtes Grün, nicht eingefärbt
+    assert len(render.carousel(pkg, ph, seed="x")) == 2      # ohne Nachweis keine Fotokachel

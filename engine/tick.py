@@ -1213,8 +1213,8 @@ class Engine:
                     it["volltext"] = sources.fetch_article(it["link"], self.http)
                     img, cr = sources.article_photo(getattr(sources.fetch_article, "last_html", "") or "",
                                                     it.get("source", ""))
-                    if cr == "AGENTUR":
-                        it["image_ok"] = None    # Agenturfoto: nicht übernehmen
+                    if cr in ("AGENTUR", "SYMBOLBILD"):
+                        it["image_ok"] = None    # Agentur- oder Symbolfoto: nicht übernehmen
                     elif img and not it.get("image"):
                         it["image"], it["image_ok"] = img, cr
                     elif it.get("image") and cr:
@@ -1349,7 +1349,7 @@ class Engine:
             q["caption"] = self.caption(pkg, credit)
             return self.render_reel(q, photo)
         pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg)
-        imgs = render.carousel(pkg, photo, wagnis=wagnis, seed=seed)
+        imgs = render.carousel(pkg, photo, wagnis=wagnis, seed=seed, credit=credit)
         if not self.qa_gate(q, imgs, pkg):
             return
         q["media"] = [self.store.media(f"{int(self.ts())}-{q['id']}-{n}.jpg", render.jpeg(im)) for n, im in enumerate(imgs)]
@@ -1408,7 +1408,7 @@ class Engine:
         photo, credit = (self.pick_photo(q, pkg) if idea.get("foto", True) else (None, None))
         self.fix_rubric(q, pkg)
         pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg)
-        imgs = render.carousel(pkg, photo, seed=q["id"])
+        imgs = render.carousel(pkg, photo, seed=q["id"], credit=credit)
         if idea.get("kacheln"):                   # fertige Fotokacheln ersetzen das gerenderte Cover
             fertig = [Image.open(self.root / k).convert("RGB") for k in idea["kacheln"]]
             imgs = fertig + imgs[1:]
@@ -1625,18 +1625,19 @@ class Engine:
         import io
         items = self.material(q).get("meldungen", []) if q.get("story") else []
         nie = [x.lower() for x in self.cfg.get("keine_fotos", [])]
+        artikel = []        # Bilder aus den Meldungen – gehen wie alle anderen durch die Bildredaktion (kein Blindgriff)
         for it in items:
             ok = it.get("image_ok") or (f"bildquelle: @{it['handle']}" if it.get("handle") in self.st["bildfreigaben"] else None)
             wer = f"{it.get('source', '')} {it.get('handle', '')}".lower()
             if any(n in wer for n in nie):
                 continue
-            if it.get("image") and ok:
+            if it.get("image") and ok and len(artikel) < 2:
                 try:
                     r = self.http.get(it["image"], timeout=60)
                     r.raise_for_status()
-                    if ok.startswith("foto: @"):
-                        q["tag_user"] = ok[7:]
-                    return Image.open(io.BytesIO(r.content)).convert("RGB"), ok
+                    artikel.append(({"page": it["image"], "credit": ok, "quelle": "artikel",
+                                     "tag_user": ok[7:] if ok.startswith("foto: @") else ""},
+                                    Image.open(io.BytesIO(r.content)).convert("RGB")))
                 except Exception:
                     pass
         story = self.st["stories"].get(q.get("story") or "", {})
@@ -1653,11 +1654,12 @@ class Engine:
                         asked = True
                         break
         queries = list(pkg.get("photo_queries") or []) + ([pkg["photo_query"]] if pkg.get("photo_query") else [])
-        if queries:
+        if queries or artikel:
             # Bildredaktion: mehrere Kandidaten holen, Claude wählt das passende (oder keins)
-            cands = self.tagpool_candidates(queries) + commons.candidates(queries, set(self.st["used_photos"]), self.http)
-            cands = cands[:5]
-            ims = []
+            cands = (self.tagpool_candidates(queries) + commons.candidates(queries, set(self.st["used_photos"]), self.http)) \
+                if queries else []
+            cands = cands[:max(2, 5 - len(artikel))]
+            ims = list(artikel)
             for h in cands:
                 try:
                     ims.append((h, commons.fetch(h, self.http)))
@@ -1666,12 +1668,16 @@ class Engine:
             if ims:
                 try:
                     sheet = self.contact_sheet([im for _, im in ims], tile=500, cols=len(ims))
-                    pick = int((self.brain.choose_photo(sheet, pkg, len(ims)) or {}).get("nr") or 0)
+                    wahl = self.brain.choose_photo(sheet, pkg, len(ims),
+                                                   [h.get("quelle") or "frei" for h, _ in ims]) or {}
+                    pick = int(wahl.get("nr") or 0)
                 except Exception as e:      # noqa: BLE001
                     self.log(f"bildwahl: {str(e)[:80]}")
-                    pick = 1
+                    wahl, pick = {}, 0
                 if 1 <= pick <= len(ims):
                     h, im = ims[pick - 1]
+                    pkg["foto_text"] = (wahl.get("bildtext") or "").strip()
+                    pkg["fotoslide"] = bool(wahl.get("zeigen", True))
                     self.st["used_photos"].append(h["page"])
                     if h.get("tag_user"):
                         q["tag_user"] = h["tag_user"]

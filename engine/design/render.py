@@ -194,14 +194,52 @@ def _glyphen(x):
     return x
 
 
-def carousel(pkg: dict, photo=None, wagnis=False, seed=None) -> list[Image.Image]:
+def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> list[Image.Image]:
     pkg = _glyphen(pkg)
     rnd = random.Random(seed)
     slides = [s for s in (pkg.get("slides") or []) if (s.get("body") or s.get("head"))][:6]
-    out = [cover(pkg, photo, more=bool(slides), wagnis=wagnis, rnd=random.Random(seed))]
+    fotoslide = photo is not None and credit and pkg.get("fotoslide", True) and _photo_ok(photo)
+    out = [cover(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, rnd=random.Random(seed))]
+    if fotoslide:          # das Bild einmal richtig zeigen: echte Farben, mit Nachweis
+        out.append(photo_slide(pkg, photo, credit, more=bool(slides), wagnis=wagnis, rnd=random.Random(seed)))
     for i, s in enumerate(slides):
         out.append(follow(pkg, s, more=i < len(slides) - 1, wagnis=wagnis, rnd=random.Random(seed)))
     return out
+
+
+def _photo_ok(photo):
+    """Nur Fotos, die groß genug sind, um unverfiltert gezeigt zu werden."""
+    return min(photo.size) >= 600
+
+
+def photo_slide(pkg: dict, photo: Image.Image, credit: str, more=True, wagnis=False, rnd=None):
+    """Fotokachel: das Foto in echten Farben, am Träger aufgehängt, unten Bildunterschrift (Schild) und Nachweis."""
+    rubric = pkg.get("rubric", "news")
+    with canvas(1080, 1350):
+        bg, ink = palette(rubric, wagnis, rnd, pkg.get("farbe"))
+        img = Image.new("RGB", (cd.W, cd.H), bg)
+        ry = cd.rail(img, ink, cd.LABELS.get(rubric, cd.LABELS["news"]), bg)
+        top = ry + cd.HANG
+        cred = credit.replace("foto:", "").strip()
+        cred_block = cd.strip(f"foto: {cred}", 30, bg, ink)
+        bottom = cd.H - cred_block.height - (150 if more else 70)
+        w, h = cd.W - 2 * cd.M, bottom - top
+        ph = ImageOps.fit(photo.convert("RGB"), (w, h), Image.LANCZOS, centering=(0.5, 0.4))
+        d = ImageDraw.Draw(img)
+        for gx in (cd.M + cd.S["l"], cd.M + w - cd.S["l"]):          # Aufhänger hinter dem Foto
+            d.line((gx, ry, gx, top + 10), fill=ink, width=cd.STROKE)
+            cd.bracket(img, gx, ry, ink)
+        img.paste(ph, (cd.M, top))
+        text = (pkg.get("foto_text") or "").strip().lower()
+        if text:
+            fg, sbg = schild_colors(bg, ink)
+            sch = cd.schild_block(text[:40], 70, fg=fg, bg=sbg)
+            sch = sch.rotate(cd.SCHILD_WINKEL[len(text) % len(cd.SCHILD_WINKEL)] / 2, resample=Image.BICUBIC, expand=True)
+            img.paste(sch, (cd.M + cd.S["m"], top + h - sch.height - cd.S["m"]), sch)
+        img.paste(cred_block, (cd.M, top + h + 18), cred_block)
+        if more:
+            cd.swipe_hint(img, bg, plate=(ink if bg in (C["bubblegum"], C["zitrone"]) else None), ink=ink)
+        return cd.grain(img, 0.01)
 
 
 def story(pkg: dict, photo=None, wagnis=False, seed=None) -> Image.Image:
