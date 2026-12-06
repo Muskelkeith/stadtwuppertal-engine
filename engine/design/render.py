@@ -227,12 +227,66 @@ def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> lis
     rnd = random.Random(seed)
     slides = [s for s in (pkg.get("slides") or []) if (s.get("body") or s.get("head"))][:6]
     fotoslide = photo is not None and credit and pkg.get("fotoslide", True) and _photo_ok(photo)   # nur Fotos mit Nachweis (in der Caption)
-    out = [cover(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, rnd=random.Random(seed))]
+    out = [cover_ohne_gesichter(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, seed=seed)]
     if fotoslide:          # das Bild einmal richtig zeigen: echte Farben, mit Nachweis
         out.append(photo_slide(pkg, photo, credit, more=bool(slides), wagnis=wagnis, rnd=random.Random(seed)))
     for i, s in enumerate(slides):
         out.append(follow(pkg, s, more=i < len(slides) - 1, wagnis=wagnis, rnd=random.Random(seed)))
     return out
+
+
+def _verdeckt(pkg, photo, more, wagnis, seed, w=1080, h=1350):
+    """Welche Gesichter verdeckt die Schrift? Trick: Kachel einmal mit Foto, einmal mit leerem Foto rendern – wo beide
+    gleich sind, liegt Schrift, Schiene oder Schild drüber. Liefert (verdeckte Gesichter, Maske-Zeilenende je Gesicht)."""
+    import numpy as np
+    fit = ImageOps.fit(photo.convert("RGB"), (w, h), Image.LANCZOS)
+    faces = _faces(fit)
+    if not faces:
+        return [], fit
+    a = np.asarray(cover(pkg, fit, more=more, wagnis=wagnis, rnd=random.Random(seed)).convert("L"), dtype=np.int16)
+    leer = Image.new("RGB", (w, h), (128, 128, 128))
+    b = np.asarray(cover(pkg, leer, more=more, wagnis=wagnis, rnd=random.Random(seed)).convert("L"), dtype=np.int16)
+    same = np.abs(a - b) < 10
+    photo_var = np.asarray(fit.convert("L"), dtype=np.int16)
+    same &= np.abs(photo_var - 128) > 12          # wo das Foto selbst grau ist, sagt der Vergleich nichts
+    hits = []
+    for (x, y, fw, fh) in faces:
+        box = same[y:y + fh, x:x + fw]
+        if box.size and box.mean() > 0.18:
+            rows = np.where(same[:, x:x + fw].mean(axis=1) > 0.25)[0]
+            unten = int(rows[rows < y + fh].max()) if len(rows[rows < y + fh]) else y
+            hits.append((x, y, fw, fh, unten))
+    return hits, fit
+
+
+def cover_ohne_gesichter(pkg, photo, more=True, wagnis=False, seed=None):
+    """Titelkachel, bei der Überschrift und Schild keine Gesichter verdecken (6.12.: Schild über den Gesichtern der
+    Schwimmoper-Gründer). Erst Foto nach unten schieben, sonst das Schild weglassen."""
+    rnd = lambda: random.Random(seed)
+    if photo is None:
+        return cover(pkg, photo, more=more, wagnis=wagnis, rnd=rnd())
+    try:
+        hits, fit = _verdeckt(pkg, photo, more, wagnis, seed)
+    except Exception:      # noqa: BLE001
+        hits = []
+    if not hits:
+        return cover(pkg, photo, more=more, wagnis=wagnis, rnd=rnd())
+    w, h = fit.size
+    dy = max(u + 40 - y for (x, y, fw, fh, u) in hits)
+    if dy <= int(h * 0.35):
+        # Foto tiefer setzen, oben mit dem gespiegelten Bildrand auffüllen
+        moved = Image.new("RGB", (w, h))
+        moved.paste(fit, (0, dy))
+        top = fit.crop((0, 0, w, min(dy, h))).transpose(Image.FLIP_TOP_BOTTOM)
+        moved.paste(top.resize((w, dy)), (0, 0))
+        hits2, _ = _verdeckt(pkg, moved, more, wagnis, seed)
+        if not hits2:
+            return cover(pkg, moved, more=more, wagnis=wagnis, rnd=rnd())
+    ohne = {**pkg, "schild": "", "options": []}
+    hits3, _ = _verdeckt(ohne, fit, more, wagnis, seed)
+    if not hits3:
+        return cover(ohne, fit, more=more, wagnis=wagnis, rnd=rnd())
+    return cover(pkg, photo, more=more, wagnis=wagnis, rnd=rnd())
 
 
 def _photo_ok(photo):
@@ -249,7 +303,7 @@ def _faces(img):
         out = []
         for name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
             casc = cv2.CascadeClassifier(cv2.data.haarcascades + name)
-            out += [tuple(int(v) for v in f) for f in casc.detectMultiScale(g, 1.1, 5, minSize=(40, 40))]
+            out += [tuple(int(v) for v in f) for f in casc.detectMultiScale(g, 1.1, 6, minSize=(56, 56))]
         return out
     except Exception:      # noqa: BLE001
         return []
