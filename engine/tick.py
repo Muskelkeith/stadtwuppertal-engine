@@ -1372,6 +1372,34 @@ class Engine:
         self._slides[q["id"]] = [render.jpeg(im, 80) for im in imgs[1:]]
         self.decide(q, pkg, credit)
 
+    def remake(self, e):
+        """Einen schon geposteten Beitrag komplett neu machen (gleiche Meldung, neu geschrieben und gestaltet) –
+        mit dem Hinweis der Redaktion. Der alte Post bleibt online, bis du ihn in der App löschst."""
+        such = e["remake"].lower()
+        orig = next((q for q in reversed(self.st["queue"])
+                     if such in " ".join((q.get("pkg") or {}).get("hook") or []).lower()), None)
+        if not orig:
+            self.log(f"neu machen: „{e['remake']}“ nicht gefunden")
+            self.tg.say(f"Den Post „{e['remake']}“ finde ich nicht mehr im Gedächtnis – neu machen geht so nicht.")
+            return
+        qid = self.enqueue(orig["mode"], kind="feed", story=orig.get("story") if orig.get("story") in self.st["stories"] else None,
+                           idea=orig.get("idea"), priority=True)
+        nq = self.st["queue"][-1]
+        nq.update(sofort=True, kat=orig.get("kat") or "info", remake_of=orig["id"],
+                  qa_note=("NEU MACHEN: Dieser Beitrag ist schon online und wird komplett neu gemacht – frisch geschrieben, "
+                           "schöner gestaltet. Hinweis der Redaktion: " + (e.get("hinweis") or "")))
+        if not nq.get("story") and orig.get("pkg"):
+            pkg = dict(orig["pkg"])
+            if e.get("hinweis"):
+                try:
+                    r = self.brain.edit(pkg, e["hinweis"], {})
+                    pkg.update({k: v for k, v in (r.get("aenderungen") or {}).items() if v})
+                except Exception as ex:      # noqa: BLE001
+                    self.log(f"neu machen: Hinweis nicht eingearbeitet ({str(ex)[:60]})")
+            pkg.pop("farbe", None)
+            nq.update(mode="fertig", idea={"pkg": pkg, "foto": True})
+        self.log(f"neu machen: {orig['id']} → {qid}")
+
     def load_sofort(self):
         """Fertige Posts aus data/sofort.yaml (von der Redaktion eingespeist) einmalig einreihen."""
         import yaml
@@ -1380,6 +1408,10 @@ class Engine:
             return
         for e in yaml.safe_load(path.read_text()) or []:
             key = f"sofort:{e.get('id')}"
+            if e.get("remake") and not self.st["done"].get(key):
+                self.st["done"][key] = 1
+                self.remake(e)
+                continue
             if not e.get("pkg") or self.st["done"].get(key):
                 continue
             if e.get("gueltig_bis") and datetime.fromisoformat(e["gueltig_bis"]).timestamp() < self.ts():
