@@ -406,10 +406,19 @@ def cover(path, w=W, h=H, focus=(0.5, 0.5)):
     return ImageOps.fit(Image.open(path).convert("RGB"), (w, h), Image.LANCZOS, centering=focus)
 
 
-def duotone(im, dark, light, lo=0.0, hi=1.0):
-    """Duoton in Palettenfarben. lo/hi stauchen den Tonwert, damit Schrift auf dem Foto lesbar bleibt."""
+DUOTON_STAERKE = 0.78      # 1.0 = reiner Duoton; 0.78 = gut 20 % weniger Überlagerung, das Foto scheint durch
+
+
+def duotone(im, dark, light, lo=0.0, hi=1.0, staerke=None):
+    """Duoton in Palettenfarben. lo/hi stauchen den Tonwert, damit Schrift auf dem Foto lesbar bleibt.
+    staerke < 1 mischt das Originalfoto wieder dazu, damit man mehr vom Bild sieht."""
     g = ImageOps.autocontrast(im.convert("L"), cutoff=1).point(lambda v: int(255 * (lo + (hi - lo) * v / 255)))
-    return ImageOps.colorize(g, dark, light)
+    duo = ImageOps.colorize(g, dark, light)
+    k = DUOTON_STAERKE if staerke is None else staerke
+    if k >= 1:
+        return duo
+    orig = im.convert("RGB").point(lambda v: int(255 * (lo + (hi - lo) * v / 255)))   # gleiche Helligkeitsstauchung
+    return Image.blend(orig, duo, k)
 
 
 def strip(text, size, ink, bg):

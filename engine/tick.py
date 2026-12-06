@@ -711,10 +711,14 @@ class Engine:
         # Kein Pflicht-Reel mehr: ein Reel nur, wenn es aus einem starken Karussell mit echtem Inhalt entsteht –
         # und nur, wenn Reels eingeschaltet sind (aus, bis Musik/Voice-over und neues Konzept stehen).
         if self.cfg.get("reels_aktiv", False) and self.at(self.k["reel_slot"]) <= self.now() and self.once("reel"):
-            base = next((p for p in reversed(self.st["posted"])
-                         if p["day"] == self.today() and p["kind"] == "feed" and p.get("reel_ok")), None)
-            if base:
-                self.enqueue("reel", kind="reel", base=base["qid"])
+            # Basis: das Karussell des Tages mit dem größten Nutzen für alle (Info/Service vor Boulevard,
+            # Geschichte nur mit echten Bildern)
+            rang = {"news": 0, "events": 1, "fact": 2, "spotlight": 4, "kurios": 5}
+            heute = [p for p in self.st["posted"] if p["day"] == self.today() and p["kind"] == "feed" and p.get("reel_ok")
+                     and (p.get("rubric") != "history" or p.get("reel_bilder"))]
+            heute.sort(key=lambda p: (rang.get(p.get("rubric") or "", 3), -p["ts"]))
+            if heute:
+                self.enqueue("reel", kind="reel", base=heute[0]["qid"])
 
     def plan_news_now(self):
         """Aktuelles sofort raushauen, nicht auf den Sendeplatz warten:
@@ -2862,6 +2866,7 @@ class Engine:
         self.st["posted"].append({"qid": q["id"], "ig": ig, "ts": self.ts(), "day": self.today(), "kind": q["kind"],
                                   "mode": q["mode"], "rubric": pkg.get("rubric"), "hook": pkg.get("hook", []),
                                   "reel_ok": bool(pkg.get("reel")), "label": bool(q.get("label")),
+                                  "reel_bilder": sum(1 for t in (pkg.get("reel") or []) if t.get("bild")) >= 2,
                                   "farbe": pkg.get("farbe"), "hauptfarbe": pkg.get("hauptfarbe"), "kat": q.get("kat"),
                                   "evergreen": bool(q.get("evergreen"))})
         if q.get("story"):

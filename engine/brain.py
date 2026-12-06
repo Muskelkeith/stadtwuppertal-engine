@@ -380,11 +380,16 @@ JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|ort
 
     def reel_check(self, pkg: dict) -> dict:
         """Hat dieses Reel einen Punkt? Lieber kein Reel als KI-Slop."""
-        txt = {k: pkg.get(k) for k in ("hook", "schild", "reel")}
-        prompt = f"""Prüfe streng, ob aus diesem Material ein Reel werden soll. Ein Reel (nur Text-Animation und Bilder, kein
-Ton) muss knallen: Es erzählt etwas Konkretes, Überraschendes oder Nützliches, jeder Kasten bringt einen neuen Fakt
-oder eine Wendung, am Ende weiß man mehr oder lacht. NICHT: bloße Frage an die Leute, Stimmung ohne Fakten, Wiederholung
-des Hooks, Allgemeinplätze („welcher Stand kriegt dich?“). Würde jemand das bis zum Ende ansehen und teilen?
+        txt = {k: pkg.get(k) for k in ("hook", "schild", "rubric", "reel")}
+        bilder = sum(1 for t in (pkg.get("reel") or []) if t.get("bild"))
+        prompt = f"""Prüfe streng, ob aus diesem Material ein Reel werden soll. Reels (nur Text-Animation und Bilder, kein Ton)
+sind für Masseninteresse: Infos mit harten Fakten, die für ALLE in Wuppertal gelten und nützlich sind – Kältebus und
+Hilfe, Sperrungen und Umleitungen, Preise und Gebühren, Fristen, neue Regeln, Öffnungszeiten, Warnungen, was sich für
+alle ändert. Solche Posts werden geteilt. Jeder Kasten bringt einen neuen harten Fakt, am Ende weiß man, was zu tun ist.
+Niedrig bewerten (≤ 5): Boulevard, Kurioses, Meinungen, Porträts, bloße Fragen an die Leute, Stimmung ohne Fakten,
+Allgemeinplätze („welcher Stand kriegt dich?“).
+Geschichte nur, wenn echte Fotos im Hintergrund laufen (Bild-Züge vorhanden: {bilder}) – ohne Fotos ≤ 5.
+Würde jemand das bis zum Ende ansehen und an Freunde in Wuppertal schicken?
 Material: {json.dumps(txt, ensure_ascii=False)[:3500]}
 JSON: {{"score": 1-10, "punkt": "in einem Satz: was ist der Punkt?", "fehlt": "kurz"}}"""
         return self.llm.ask("reelcheck", VOICE, prompt, tier="write")
