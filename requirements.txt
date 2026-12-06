@@ -6,3 +6,4 @@ imageio-ffmpeg>=0.5
 pytest>=8.0
 cryptography>=42
 faster-whisper
+opencv-python-headless>=4.8,<5

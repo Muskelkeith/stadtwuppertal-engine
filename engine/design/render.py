@@ -198,7 +198,7 @@ def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> lis
     pkg = _glyphen(pkg)
     rnd = random.Random(seed)
     slides = [s for s in (pkg.get("slides") or []) if (s.get("body") or s.get("head"))][:6]
-    fotoslide = photo is not None and credit and pkg.get("fotoslide", True) and _photo_ok(photo)
+    fotoslide = photo is not None and credit and pkg.get("fotoslide", True) and _photo_ok(photo)   # nur Fotos mit Nachweis (in der Caption)
     out = [cover(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, rnd=random.Random(seed))]
     if fotoslide:          # das Bild einmal richtig zeigen: echte Farben, mit Nachweis
         out.append(photo_slide(pkg, photo, credit, more=bool(slides), wagnis=wagnis, rnd=random.Random(seed)))
@@ -212,35 +212,71 @@ def _photo_ok(photo):
     return min(photo.size) >= 600
 
 
-def photo_slide(pkg: dict, photo: Image.Image, credit: str, more=True, wagnis=False, rnd=None):
-    """Fotokachel: das Foto in echten Farben, am Träger aufgehängt, unten Bildunterschrift (Schild) und Nachweis."""
+def _faces(img):
+    """Gesichter im Foto (Rechtecke). Ohne OpenCV: keine – dann entscheidet die Bildruhe allein."""
+    try:
+        import cv2
+        import numpy as np
+        g = cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2GRAY)
+        out = []
+        for name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+            casc = cv2.CascadeClassifier(cv2.data.haarcascades + name)
+            out += [tuple(int(v) for v in f) for f in casc.detectMultiScale(g, 1.1, 5, minSize=(40, 40))]
+        return out
+    except Exception:      # noqa: BLE001
+        return []
+
+
+def _busy(img, box):
+    """Wie unruhig ist ein Bildbereich (Kanten)? Text gehört auf ruhige Flächen."""
+    from PIL import ImageFilter, ImageStat
+    return ImageStat.Stat(img.crop(box).convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]
+
+
+def photo_slide(pkg: dict, photo: Image.Image, credit: str = "", more=True, wagnis=False, rnd=None):
+    """Fotokachel: das Foto groß und in echten Farben. Darauf ein fetter Titel ohne Kasten (Größe wie die
+    Unterzeilen), oben oder unten – dort, wo kein Gesicht ist und das Bild ruhig ist. Nachweis steht in der Caption."""
     rubric = pkg.get("rubric", "news")
     with canvas(1080, 1350):
         bg, ink = palette(rubric, wagnis, rnd, pkg.get("farbe"))
-        img = Image.new("RGB", (cd.W, cd.H), bg)
+        img = ImageOps.fit(photo.convert("RGB"), (cd.W, cd.H), Image.LANCZOS, centering=(0.5, 0.45))
         ry = cd.rail(img, ink, cd.LABELS.get(rubric, cd.LABELS["news"]), bg)
-        top = ry + cd.HANG
-        cred = credit.replace("foto:", "").strip()
-        cred_block = cd.strip(f"foto: {cred}", 30, bg, ink)
-        bottom = cd.H - cred_block.height - (150 if more else 70)
-        w, h = cd.W - 2 * cd.M, bottom - top
-        ph = ImageOps.fit(photo.convert("RGB"), (w, h), Image.LANCZOS, centering=(0.5, 0.4))
-        d = ImageDraw.Draw(img)
-        for gx in (cd.M + cd.S["l"], cd.M + w - cd.S["l"]):          # Aufhänger hinter dem Foto
-            d.line((gx, ry, gx, top + 10), fill=ink, width=cd.STROKE)
-            cd.bracket(img, gx, ry, ink)
-        img.paste(ph, (cd.M, top))
-        text = (pkg.get("foto_text") or "").strip().lower()
-        if text:
-            fg, sbg = schild_colors(bg, ink)
-            sch = cd.schild_block(text[:40], 70, fg=fg, bg=sbg)
-            sch = sch.rotate(cd.SCHILD_WINKEL[len(text) % len(cd.SCHILD_WINKEL)] / 2, resample=Image.BICUBIC, expand=True)
-            img.paste(sch, (cd.M + cd.S["m"], top + h - sch.height - cd.S["m"]), sch)
-        img.paste(cred_block, (cd.M, top + h + 18), cred_block)
-        if more:
-            cd.swipe_hint(img, bg, plate=(ink if bg in (C["bubblegum"], C["zitrone"]) else None), ink=ink)
-        return cd.grain(img, 0.01)
+        titel = (pkg.get("foto_text") or "").strip().lower()
+        if titel:
+            f = cd.brico(104, 800, 75, 96)
+            lines = cd.wrap(titel, f, cd.W - 2 * cd.M)[:3]
+            while len(lines) > 2 and f.size > 76:
+                f = cd.brico(f.size - 8, 800, 75, 96)
+                lines = cd.wrap(titel, f, cd.W - 2 * cd.M)[:3]
+            lh = int(f.size * 0.98)
+            th = lh * len(lines)
+            zonen = {"oben": (0, ry + 40, cd.W, ry + 40 + th + 40),
+                     "unten": (0, cd.H - 190 - th, cd.W, cd.H - 150)}
+            faces = _faces(img)
 
+            def kosten(z):
+                x0, y0, x1, y1 = zonen[z]
+                hit = sum(max(0, min(y1, fy + fh) - max(y0, fy)) * max(0, min(x1, fx + fw) - max(x0, fx))
+                          for fx, fy, fw, fh in faces)
+                return hit * 10 + _busy(img, zonen[z])
+            z = min(zonen, key=kosten)
+            x0, y0, x1, y1 = zonen[z]
+            # weicher Schatten hinter der Schrift, damit sie auf jedem Foto lesbar ist
+            scrim = Image.new("L", (cd.W, y1 - y0 + 160), 0)
+            ds = ImageDraw.Draw(scrim)
+            for k in range(scrim.height):
+                mid = abs(k - scrim.height / 2) / (scrim.height / 2)
+                ds.line((0, k, cd.W, k), fill=int(120 * (1 - mid) ** 1.6))
+            dark = Image.new("RGB", scrim.size, C["brombeer"])
+            img.paste(dark, (0, y0 - 80), scrim)
+            d = ImageDraw.Draw(img)
+            y = y0 + 10
+            for line in lines:
+                d.text((cd.M, y), line, font=f, fill=C["creme"])
+                y += lh
+        if more:
+            cd.swipe_hint(img, C["creme"], plate=C["brombeer"])
+        return cd.grain(img, 0.01)
 
 def story(pkg: dict, photo=None, wagnis=False, seed=None) -> Image.Image:
     return cover(pkg, photo, more=False, wagnis=wagnis, rnd=random.Random(seed), w=1080, h=1920)

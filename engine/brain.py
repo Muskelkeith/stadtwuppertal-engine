@@ -274,8 +274,10 @@ MENSCHEN – streng:
   und wir würden einen Fremden als die Person ausgeben. Dann lieber den Ort oder die Sache (Parkhaus, Kältebus …) oder 0.
 - Nur ein Artikelfoto darf die Person aus dem Post zeigen, und nur bei harmlosen Themen (Läufer, Fahrer, Künstlerin).
 Passt keins wirklich: 0.
-bildtext: was auf dem Foto zu sehen ist, 2–5 Wörter, klein, sachlich („parkhaus am kasinokreisel“). Nur was du sicher
-siehst – nie einen Namen behaupten, den du nicht weißt. Unsicher: leer.
+bildtext: Titel für die Fotokachel, die das Foto groß und unverfiltert zeigt – ein guter Aufhänger, der neugierig
+macht und Foto und Geschichte verbindet, 3–7 Wörter, klein geschrieben, ohne Punkt am Ende („hier schläft er seit dem
+winter“, „so sieht die neue busbahn aus“). Kein neuer Fakt, nichts, was nicht stimmt; nie einen Namen behaupten, wenn
+du nicht sicher bist, dass er auf dem Foto ist. Sag nicht dasselbe wie der Hook. Fällt dir nichts Gutes ein: leer.
 zeigen: true, wenn das Foto gut genug ist, um es zusätzlich unverfiltert groß zu zeigen; false bei schwachen Fotos.
 JSON: {{"nr": 0-{n}, "warum": "kurz", "bildtext": "…", "zeigen": true}}"""
         return self.llm.ask_image("bildwahl", self.system, prompt, sheet_jpeg, tier="write", side=1600)
