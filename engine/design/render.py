@@ -34,6 +34,16 @@ WAGNIS = [("zitrone", "kirsche"), ("brombeer", "zitrone"), ("kirsche", "zitrone"
           ("zitrone", "brombeer"), ("creme", "bubblegum")]
 
 
+def hauptfarbe(farbe, foto: bool) -> str:
+    """Die Farbe, die man im Raster sieht: Textkachel = Hintergrund, Foto = Duoton-Schattenfarbe (dunklere des Paars)."""
+    bgk, ink = (list(farbe) + ["kirsche", "creme"])[:2]
+    if not foto:
+        return bgk
+    lum = lambda k: 0.3 * C[k][0] + 0.59 * C[k][1] + 0.11 * C[k][2]
+    dark = min((bgk, ink), key=lum)
+    return "brombeer" if lum(dark) > 120 else dark
+
+
 @contextlib.contextmanager
 def canvas(w, h):
     old = cd.W, cd.H

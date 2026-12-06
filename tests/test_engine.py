@@ -34,6 +34,7 @@ def items(n=3, tag="a"):
 def env(tmp_path, monkeypatch):
     cfg = load_config()
     cfg["takt"]["freigabe_tage"] = 0
+    cfg["reels_aktiv"] = True          # Reel-Logik weiter testen, auch wenn sie im Betrieb gerade aus ist
     store = Store(Secrets({}), tmp_path / "store")
     graph = FakeGraph()
     feed = {"items": items()}

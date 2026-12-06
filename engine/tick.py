@@ -708,15 +708,13 @@ class Engine:
                 continue
             self.plan_slot_tagged(name)
         # Story und Reel des Tages
-        if self.at(self.k["reel_slot"]) <= self.now() and self.once("reel"):
+        # Kein Pflicht-Reel mehr: ein Reel nur, wenn es aus einem starken Karussell mit echtem Inhalt entsteht –
+        # und nur, wenn Reels eingeschaltet sind (aus, bis Musik/Voice-over und neues Konzept stehen).
+        if self.cfg.get("reels_aktiv", False) and self.at(self.k["reel_slot"]) <= self.now() and self.once("reel"):
             base = next((p for p in reversed(self.st["posted"])
                          if p["day"] == self.today() and p["kind"] == "feed" and p.get("reel_ok")), None)
             if base:
                 self.enqueue("reel", kind="reel", base=base["qid"])
-            else:
-                idea = self.pick_idea(prefer="history")
-                if idea:
-                    self.enqueue("rubrik", kind="reel", idea=idea)
 
     def plan_news_now(self):
         """Aktuelles sofort raushauen, nicht auf den Sendeplatz warten:
@@ -1348,7 +1346,8 @@ class Engine:
         if q["kind"] == "reel":
             q["caption"] = self.caption(pkg, credit)
             return self.render_reel(q, photo)
-        pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg)
+        pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg, foto=photo is not None)
+        pkg["hauptfarbe"] = render.hauptfarbe(pkg["farbe"], photo is not None)
         imgs = render.carousel(pkg, photo, wagnis=wagnis, seed=seed, credit=credit)
         if not self.qa_gate(q, imgs, pkg):
             return
@@ -1487,23 +1486,29 @@ class Engine:
         if pkg.get("rubric") not in render.cd.LABELS:
             pkg["rubric"] = "news"
 
-    def pick_colors(self, pkg):
-        """Das Raster soll bunt sein: Farbpaar und Hintergrund dürfen in den letzten drei Posts (und in wartenden
-        Vorschauen) nicht schon vorkommen. Alte Posts ohne gespeicherte Farbe zählen mit ihrer Rubrik-Standardfarbe."""
+    def pick_colors(self, pkg, foto=False):
+        """Das Raster soll bunt sein. Entscheidend ist die Farbe, die man im Raster SIEHT (Hauptfarbe): bei Textkacheln
+        der Hintergrund, bei Fotos die Duoton-Farbe – das war am 6.12. sieben von 16 Mal Kirsche, weil fast jedes Paar mit
+        Kirsche ein rotes Foto ergibt. Darum: die Hauptfarbe der letzten 3 Posts ist tabu, und über die letzten 12 gewinnt
+        die am seltensten gesehene Farbe."""
         def pair(x):
-            f = x.get("farbe") or render.PALETTES.get(x.get("rubric") or "news", render.PALETTES["news"])
-            return tuple(f)
-        recent = [pair(p) for p in self.st["posted"] if p.get("kind") == "feed"][-3:]
-        recent += [pair(q["pkg"]) for q in self.st["queue"]
-                   if q["status"] in ("waiting", "ready") and q.get("pkg") and q["pkg"] is not pkg]
-        used_bg = {r[0] for r in recent}
-        used_sets = {frozenset(r) for r in recent}
+            return tuple(x.get("farbe") or render.PALETTES.get(x.get("rubric") or "news", render.PALETTES["news"]))
+
+        def haupt(x):
+            return x.get("hauptfarbe") or render.hauptfarbe(pair(x), False)
+        hist = [p for p in self.st["posted"] if p.get("kind") in ("feed", "reel")][-12:]
+        hist += [dict(q["pkg"], kind="feed") for q in self.st["queue"]
+                 if q["status"] in ("waiting", "ready") and q.get("pkg") and q["pkg"] is not pkg]
+        tabu = {haupt(x) for x in hist[-3:]}
+        recent_sets = {frozenset(pair(x)) for x in hist[-3:]}
+        count = {}
+        for x in hist:
+            count[haupt(x)] = count.get(haupt(x), 0) + 1
         rnd = random.Random(" ".join(pkg.get("hook") or []))
-        free = [x for x in render.CANDY if x[0] not in used_bg and frozenset(x) not in used_sets]
-        if not free:
-            free = [x for x in render.CANDY if frozenset(x) not in used_sets] or list(render.CANDY)
-        last = recent[-1] if recent else None
-        free.sort(key=lambda x: (last is not None and (x[0] in last or x[1] in last), rnd.random()))
+        cands = list(render.CANDY)
+        free = [c for c in cands if render.hauptfarbe(c, foto) not in tabu and frozenset(c) not in recent_sets] or \
+            [c for c in cands if render.hauptfarbe(c, foto) not in tabu] or cands
+        free.sort(key=lambda c: (count.get(render.hauptfarbe(c, foto), 0), rnd.random()))
         return list(free[0])
 
     # ── Qualitätskontrolle ──────────────────────────────────
@@ -2848,7 +2853,7 @@ class Engine:
         self.st["posted"].append({"qid": q["id"], "ig": ig, "ts": self.ts(), "day": self.today(), "kind": q["kind"],
                                   "mode": q["mode"], "rubric": pkg.get("rubric"), "hook": pkg.get("hook", []),
                                   "reel_ok": bool(pkg.get("reel")), "label": bool(q.get("label")),
-                                  "farbe": pkg.get("farbe"), "kat": q.get("kat"),
+                                  "farbe": pkg.get("farbe"), "hauptfarbe": pkg.get("hauptfarbe"), "kat": q.get("kat"),
                                   "evergreen": bool(q.get("evergreen"))})
         if q.get("story"):
             self.st["stories"][q["story"]]["posted"] = True
