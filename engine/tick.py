@@ -1410,6 +1410,9 @@ class Engine:
         qid = self.enqueue(orig["mode"], kind="feed", story=orig.get("story") if orig.get("story") in self.st["stories"] else None,
                            idea=orig.get("idea"), priority=True)
         nq = self.st["queue"][-1]
+        if e.get("foto_datei"):                       # Foto aus dem Repo, mit Nachweis
+            nq["idea"] = dict(nq.get("idea") or {}, foto_datei=e["foto_datei"],
+                              credit=e.get("foto_credit"), tag_user=e.get("foto_tag", ""))
         nq.update(sofort=True, kat=orig.get("kat") or "info", remake_of=orig["id"],
                   qa_note=("NEU MACHEN: Dieser Beitrag ist schon online und wird komplett neu gemacht – frisch geschrieben, "
                            "schöner gestaltet. Hinweis der Redaktion: " + (e.get("hinweis") or "")))
@@ -1422,7 +1425,7 @@ class Engine:
                 except Exception as ex:      # noqa: BLE001
                     self.log(f"neu machen: Hinweis nicht eingearbeitet ({str(ex)[:60]})")
             pkg.pop("farbe", None)
-            nq.update(mode="fertig", idea={"pkg": pkg, "foto": True})
+            nq.update(mode="fertig", idea=dict(nq.get("idea") or {}, pkg=pkg, foto=True))
         self.log(f"neu machen: {orig['id']} → {qid}")
 
     def load_sofort(self):
@@ -1699,9 +1702,11 @@ class Engine:
         Hat ein Account ein passendes Bild ohne Freigabe, kommt eine Foto-Anfrage an dich."""
         import io
         idea = q.get("idea") if isinstance(q.get("idea"), dict) else {}
-        if idea.get("foto_url"):                  # Foto, das du geschickt hast: genau das nehmen
+        if idea.get("foto_url") or idea.get("foto_datei"):     # Foto, das du geschickt/vorgegeben hast: genau das
             try:
-                photo = Image.open(io.BytesIO(self.fetch_bytes(idea["foto_url"]))).convert("RGB")
+                raw = (self.root / idea["foto_datei"]).read_bytes() if idea.get("foto_datei") \
+                    else self.fetch_bytes(idea["foto_url"])
+                photo = Image.open(io.BytesIO(raw)).convert("RGB")
                 if idea.get("tag_user"):
                     q["tag_user"] = idea["tag_user"]
                 pkg["fotoslide"] = True
@@ -1738,7 +1743,29 @@ class Engine:
                                      "title": story.get("title", ""), "rating": r}, it, story.get("title", ""))
                         asked = True
                         break
+        if pkg.get("person") and len(artikel) < 3:
+            # Personen-Post: in ALLEN gesammelten Meldungen der letzten Tage nach Fotos dieser Person suchen
+            name = pkg["person"].strip()
+            nach = name.split()[-1].lower() if name else ""
+            for it in sorted(self.st["items"].values(), key=lambda x: x.get("published") or 0, reverse=True):
+                if len(artikel) >= 3 or not nach:
+                    break
+                text = f"{it.get('title', '')} {it.get('summary', '')}".lower()
+                wer = f"{it.get('source', '')} {it.get('handle', '')}".lower()
+                if nach in text and it.get("image") and it.get("image_ok") and not any(n in wer for n in nie) \
+                        and all(it["image"] != h["page"] for h, _ in artikel):
+                    try:
+                        r = self.http.get(it["image"], timeout=60)
+                        r.raise_for_status()
+                        ok = it["image_ok"]
+                        artikel.append(({"page": it["image"], "credit": ok, "quelle": "artikel",
+                                         "tag_user": ok[7:] if ok.startswith("foto: @") else ""},
+                                        Image.open(io.BytesIO(r.content)).convert("RGB")))
+                    except Exception:
+                        pass
         queries = list(pkg.get("photo_queries") or []) + ([pkg["photo_query"]] if pkg.get("photo_query") else [])
+        if pkg.get("person") and pkg["person"] not in queries:
+            queries = [pkg["person"]] + queries
         if queries or artikel:
             # Bildredaktion: mehrere Kandidaten holen, Claude wählt das passende (oder keins)
             cands = (self.tagpool_candidates(queries) + commons.candidates(queries, set(self.st["used_photos"]), self.http)) \
