@@ -1344,7 +1344,13 @@ class Engine:
         if q["mode"] == "damals":
             q.pop("_damals", None)
             return self.produce_damals(q, pkg, mat)
+        q.pop("_foto_fehlt", None)
         photo, credit = self.pick_photo(q, pkg)
+        if photo is None and q.pop("_foto_fehlt", False) and not self.urgent(q) and q.get("foto_runden", 0) < 6:
+            # kein passendes Foto: nicht mit Zufallsbild oder ohne Foto raus, sondern später weitersuchen
+            q.update(status="new", due=self.ts() + 2 * 3600, foto_runden=q.get("foto_runden", 0) + 1)
+            self.log(f"foto-suche {q['id']}: noch nichts Passendes, neue Runde in 2 Std. ({q['foto_runden']}/6)")
+            return
         q["credit"] = credit
         seed = q["id"] + "v" * q.get("qa_try", 0)       # neuer Layout-Versuch = andere Anordnung
         wagnis = random.Random(seed).random() < self.cfg.get("wagnis_rate", 0.1)
@@ -1766,8 +1772,9 @@ class Engine:
         queries = list(pkg.get("photo_queries") or []) + ([pkg["photo_query"]] if pkg.get("photo_query") else [])
         if pkg.get("person") and pkg["person"] not in queries:
             queries = [pkg["person"]] + queries
+        tried = []
         if queries or artikel:
-            # Bildredaktion: mehrere Kandidaten holen, Claude wählt das passende (oder keins)
+            # Runde 1 – eigene Quellen: Artikelbilder, Hashtag-Fotos, Wikimedia/Openverse
             cands = (self.tagpool_candidates(queries) + commons.candidates(queries, set(self.st["used_photos"]), self.http)) \
                 if queries else []
             cands = cands[:max(2, 5 - len(artikel))]
@@ -1777,27 +1784,76 @@ class Engine:
                     ims.append((h, commons.fetch(h, self.http)))
                 except Exception:      # noqa: BLE001
                     pass
-            if ims:
-                try:
-                    sheet = self.contact_sheet([im for _, im in ims], tile=500, cols=len(ims))
-                    wahl = self.brain.choose_photo(sheet, pkg, len(ims),
-                                                   [h.get("quelle") or "frei" for h, _ in ims]) or {}
-                    pick = int(wahl.get("nr") or 0)
-                except Exception as e:      # noqa: BLE001
-                    self.log(f"bildwahl: {str(e)[:80]}")
-                    wahl, pick = {}, 0
-                if 1 <= pick <= len(ims):
-                    h, im = ims[pick - 1]
-                    pkg["foto_text"] = (wahl.get("bildtext") or "").strip()
-                    pkg["fotoslide"] = bool(wahl.get("zeigen", True))
-                    self.st["used_photos"].append(h["page"])
-                    if h.get("tag_user"):
-                        q["tag_user"] = h["tag_user"]
-                    return im, h["credit"]
-                self.log(f"foto: {len(ims)} Kandidaten, keiner passt ({queries[:2]})")
-            else:
-                self.log(f"foto: nichts gefunden für {queries[:3]}")
+            tried = [h["page"] for h, _ in ims]
+            hit = self._bildwahl(q, pkg, ims)
+            if hit:
+                return hit
+            self.log(f"foto: {len(ims)} Kandidaten aus eigenen Quellen, keiner passt ({queries[:2]})")
+        if pkg.get("visual") == "foto" or pkg.get("person"):
+            # Runde 2 – Bildredakteur mit Internet: sucht gezielt im Netz weiter (Lokalmedien, Vereine, Galerien …)
+            hit = self._bildrecherche(q, pkg, tried)
+            if hit:
+                return hit
+            q["_foto_fehlt"] = True
         return None, None
+
+    def urgent(self, q):
+        """Eilt der Post (Sperrung, Warnung, Sofort-Meldung)? Dann nicht auf ein Foto warten."""
+        st = self.st["stories"].get(q.get("story") or "", {})
+        return bool(q.get("priority") or q.get("sofort") or st.get("zeitkritisch") or st.get("breaking"))
+
+    def _bildwahl(self, q, pkg, ims):
+        """Claude wählt aus den Kandidaten das passende Foto (oder keins)."""
+        if not ims:
+            return None
+        try:
+            sheet = self.contact_sheet([im for _, im in ims], tile=500, cols=len(ims))
+            wahl = self.brain.choose_photo(sheet, pkg, len(ims), [h.get("quelle") or "frei" for h, _ in ims]) or {}
+            pick = int(wahl.get("nr") or 0)
+        except Exception as e:      # noqa: BLE001
+            self.log(f"bildwahl: {str(e)[:80]}")
+            return None
+        if not 1 <= pick <= len(ims):
+            return None
+        h, im = ims[pick - 1]
+        pkg["foto_text"] = (wahl.get("bildtext") or "").strip()
+        pkg["fotoslide"] = bool(wahl.get("zeigen", True))
+        self.st["used_photos"].append(h["page"])
+        if h.get("tag_user"):
+            q["tag_user"] = h["tag_user"]
+        return im, h["credit"]
+
+    def _bildrecherche(self, q, pkg, tried):
+        """Im Netz nach echten Fotos suchen, Agenturen/Funke/Symbolbilder raus, dann wie gewohnt auswählen."""
+        import io
+        tried = tried + list(q.get("foto_versucht") or [])
+        try:
+            res = self.brain.bild_recherche(pkg, tried) or {}
+        except Exception as e:      # noqa: BLE001
+            self.log(f"bildrecherche: {str(e)[:80]}")
+            return None
+        nie = [x.lower() for x in self.cfg.get("keine_fotos", [])] + ["waz", "westfalenpost", "funke"]
+        ims = []
+        for f in (res.get("fotos") or [])[:6]:
+            url, cred = f.get("bild") or "", (f.get("nachweis") or "").strip()
+            hint = f"{cred} {f.get('seite', '')}".lower()
+            if not url or not cred or url in tried or sources.AGENTUR.search(cred) or any(n in hint for n in nie) \
+                    or re.search(r"symbol(bild|foto)|pixabay|unsplash|pexels|shutterstock", hint):
+                continue
+            try:
+                r = self.http.get(url, timeout=60, headers=sources.UA_BROWSER)
+                r.raise_for_status()
+                im = Image.open(io.BytesIO(r.content)).convert("RGB")
+                if min(im.size) < 400:
+                    continue
+                credit = cred if cred.lower().startswith("foto") else f"foto: {cred}"
+                ims.append(({"page": url, "credit": credit, "quelle": "artikel"}, im))
+            except Exception:      # noqa: BLE001
+                continue
+        q["foto_versucht"] = (list(q.get("foto_versucht") or []) + [h["page"] for h, _ in ims])[-30:]
+        hit = self._bildwahl(q, pkg, ims)
+        self.log(f"bildrecherche: {len(ims)} Fotos im Netz gefunden, " + ("eins passt" if hit else "keins passt"))
+        return hit
 
     # ── Hashtag-Wache ───────────────────────────────────────
     # Private Beobachtung von Hashtags und Profilen, unabhängig vom Posten. Liste in config.yaml (wache:),

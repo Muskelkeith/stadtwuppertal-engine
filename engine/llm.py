@@ -32,8 +32,9 @@ class LLM:
         self.stub = stub
         self.calls = 0
 
-    def ask(self, task: str, system: str, prompt: str, tier="write"):
-        """Gibt geparstes JSON zurück. task benennt den Auftrag (für den Testmodus)."""
+    def ask(self, task: str, system: str, prompt: str, tier="write", tools=None):
+        """Gibt geparstes JSON zurück. task benennt den Auftrag (für den Testmodus).
+        tools: z. B. ["WebSearch", "WebFetch"] für Recherche im Netz (sonst ohne Werkzeuge)."""
         self.calls += 1
         if not self.live:
             if self.stub is None:
@@ -44,8 +45,12 @@ class LLM:
         last = None
         for attempt in range(2):
             m = model if attempt == 0 else ("sonnet" if model == "opus" else model)   # Opus voll? dann Sonnet
-            cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--model", m, "--system-prompt", system]
-            r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, env=self.env, timeout=600)
+            cmd = [exe, "-p", "--output-format", "json", "--tools", ",".join(tools or []), "--model", m,
+                   "--system-prompt", system]
+            if tools:
+                cmd += ["--allowedTools", ",".join(tools)]
+            r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, env=self.env,
+                               timeout=900 if tools else 600)
             try:
                 outer = json.loads(r.stdout)
                 if outer.get("is_error"):

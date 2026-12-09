@@ -1216,3 +1216,18 @@ def test_foto_mit_text_wird_post(env, monkeypatch):
                   "photo_id": "x"})
     q = e.st["queue"][-1]
     assert q["idea"]["credit"] == "foto: @schwimm_oper" and q["idea"]["foto_url"]
+
+
+def test_ohne_passendes_foto_wird_weitergesucht(env, monkeypatch):
+    run, graph, store, feed = env
+    e, errs = run(datetime(2026, 12, 9, 12, 30, tzinfo=TZ))
+    q = {"id": "p1", "mode": "idee", "kind": "feed", "status": "new", "idea": {}, "story": None}
+    pkg = {"hook": ["52 tore.", "ein mann."], "person": "Günter Pröpper", "visual": "foto", "photo_queries": ["x"]}
+    calls = []
+    import engine.commons as cm
+    monkeypatch.setattr(cm, "candidates", lambda *a, **k: [])
+    monkeypatch.setattr(e, "tagpool_candidates", lambda qs: [])
+    monkeypatch.setattr(e.brain, "bild_recherche", lambda pkg, schon: calls.append(1) or {"fotos": []})
+    photo, credit = e.pick_photo(q, pkg)
+    assert photo is None and calls and q.get("_foto_fehlt")
+    assert not e.urgent(q)

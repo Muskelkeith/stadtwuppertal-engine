@@ -385,6 +385,23 @@ JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|ort
 "dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"]}}]}}"""
         return self.llm.ask("pool", system, prompt, tier="write")
 
+    def bild_recherche(self, pkg: dict, schon: list) -> dict:
+        """Bildredakteur mit Internet: sucht echte Fotos, die genau das zeigen, worum es geht."""
+        was = pkg.get("person") or " ".join(pkg.get("hook") or [])
+        prompt = f"""Du bist Bildredakteur für einen Wuppertal-Instagram-Account. Suche im Netz Fotos für diesen Post:
+Hook: «{' '.join(pkg.get('hook') or [])}» · Kern: {pkg.get('kern') or ''} · Person: {pkg.get('person') or '–'}
+Suchbegriffe als Start: {', '.join((pkg.get('photo_queries') or [])[:3])}
+Gesucht: 3–6 echte Fotos, die GENAU das zeigen ({was}) – die Person selbst, den Ort, das Gebäude, die Sache.
+Gute Quellen: Wuppertaler Lokalmedien (wz.de, wuppertaler-rundschau.de, die-stadtzeitung.de, radiowuppertal.de),
+Vereine/Veranstalter/Firmen selbst, Fan- und Vereinsseiten mit Fotogalerien, Wikimedia Commons, Stadt Wuppertal.
+VERBOTEN: Bildagenturen (dpa, imago, Getty, Shutterstock, AFP, Reuters, picture alliance, Adobe Stock), Funke-Medien
+(WAZ, Talzeit, Westfalenpost) und Symbolbilder. Nur Fotos, bei denen klar ist, wer sie gemacht/veröffentlicht hat.
+Schon versucht (nicht nochmal): {', '.join(schon[:10]) or '–'}
+Gib die DIREKTE Bild-URL (endet meist auf .jpg/.jpeg/.png/.webp), die Seite, auf der es steht, und den Nachweis
+genau so, wie er dort steht (Fotograf oder Quelle). Prüfe, dass die Bild-URL wirklich das Bild ist.
+JSON: {{"fotos": [{{"bild": "https://…jpg", "seite": "https://…", "nachweis": "Name / Quelle", "zeigt": "kurz"}}]}}"""
+        return self.llm.ask("bildrecherche", VOICE, prompt, tier="write", tools=["WebSearch", "WebFetch"])
+
     def reel_check(self, pkg: dict) -> dict:
         """Hat dieses Reel einen Punkt? Lieber kein Reel als KI-Slop."""
         txt = {k: pkg.get(k) for k in ("hook", "schild", "rubric", "reel")}
@@ -541,6 +558,8 @@ def stub(task: str, prompt: str):
                            "risk": "gruen"} for n, i in enumerate(ids)]}
     if task == "bildwahl":
         return {"nr": 1, "warum": "test", "bildtext": "", "zeigen": True}
+    if task == "bildrecherche":
+        return {"fotos": []}
     if task == "reelcheck":
         return {"score": 9, "punkt": "test", "fehlt": ""}
     if task == "rubrikcheck":
