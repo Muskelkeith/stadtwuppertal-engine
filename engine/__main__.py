@@ -107,6 +107,10 @@ def main(argv):
         res = probe()
         print("probe:", res)
         sys.exit(1 if res["problems"] else 0)
+    if cmd == "wachhund":
+        from .wachhund import run as wach
+        print("wachhund:", wach(cfg, s, Path(cfg["_root"])))
+        return
     if s.missing() and "--dry" not in argv:
         print("Einrichtung noch nicht fertig – es fehlt: " + ", ".join(s.missing()) + ". Takt übersprungen.")
         return

@@ -326,7 +326,28 @@ class Engine:
             return self.read_telegram_cmd("regel", r["regel"])
         if art == "frage" and r.get("antwort"):
             return self.tg.say(r["antwort"][:1500])
+        # Nicht raten: klingt es nicht eindeutig nach einer neuen Idee (Kritik, Korrektur, „immer/nie/soll“, oder ein
+        # Post wartet gerade), frag mit Knöpfen nach, statt es stumm als Idee abzulegen.
+        klar_idee = re.match(r"\s*(idee|neuer post|post (über|zu|von)|mach (mal )?(einen|ne|nen) post)", text, re.I)
+        unklar = pend or re.search(r"\b(immer|nie|niemals|soll|sollte|muss|falsch|scheiß|kacke|warum|wieso|nicht|zu "
+                                    r"(lang|kurz|groß|klein)|besser|schlecht|hässlich|bitte)\b", text, re.I)
+        if unklar and not klar_idee:
+            rid = f"r{int(self.ts())}{random.randint(10, 99)}"
+            self.st.setdefault("rueckfragen", {})[rid] = {"text": text, "pend": pend["id"] if pend else None,
+                                                         "ts": self.ts()}
+            knoepfe = [("💡 Idee", "ri"), ("📏 Regel", "rr"), ("✖️ nichts", "rx")]
+            if pend:
+                knoepfe.insert(1, ("✏️ Änderung", "ra"))
+            self.tg.ask("Wie soll ich das nehmen?" + (f" (Wartender Post: „{' '.join(pend['pkg'].get('hook') or [])}“)"
+                                                      if pend else ""), knoepfe, rid)
+            return
         self.add_idea({"type": "idea", "text": text})
+
+    def add_rule(self, text):
+        old = (self.store.get(RULES) or b"").decode("utf-8")
+        self.store.put(RULES, (old + f"- {text.strip()} ({self.today()})\n").encode("utf-8"))
+        self.brain.rules += f"\n- {text.strip()}"
+        self.tg.say("Regel gemerkt. Sie gilt ab dem nächsten Post.")
 
     def read_telegram_cmd(self, cmd, arg=""):
         """Kurzbefehle auch aus normalen Sätzen heraus ausführen."""
@@ -555,12 +576,39 @@ class Engine:
                     self.st["abgelehnt"][h] = self.today()
                     self.tg.say(f"Alles klar, @{h} lasse ich ab jetzt links liegen.")
                 elif ev["cmd"] == "regel":
-                    old = (self.store.get(RULES) or b"").decode("utf-8")
-                    self.store.put(RULES, (old + f"- {ev['text'].strip()} ({self.today()})\n").encode("utf-8"))
-                    self.brain.rules += f"\n- {ev['text'].strip()}"
-                    self.tg.say("Regel gemerkt. Sie gilt ab dem nächsten Post.")
+                    self.add_rule(ev["text"])
                 else:
                     self.tg.say(self.status_text())
+                continue
+            if ev["code"] in ("wj", "wn"):
+                regel = self.st.get("regelvorschlaege", {}).pop(ev["item"], None)
+                if regel and ev["code"] == "wj":
+                    self.add_rule(regel)
+                elif regel:
+                    self.tg.say("Okay, verworfen.")
+                continue
+            if ev["code"] in ("ri", "ra", "rr", "rx"):
+                rf = self.st.get("rueckfragen", {}).pop(ev["item"], None)
+                if not rf:
+                    continue
+                if ev["code"] == "ri":
+                    self.add_idea({"type": "idea", "text": rf["text"]})
+                elif ev["code"] == "ra":
+                    pq = next((x for x in self.st["queue"] if x["id"] == rf.get("pend") and x["status"] == "waiting"), None)
+                    if pq:
+                        self.tg.say("Verstanden, ich baue den wartenden Post um. Die neue Fassung kommt gleich.")
+                        self.revise({"text": rf["text"], "msg": str(pq["tg"])})
+                    else:
+                        self.tg.say("Der Post wartet nicht mehr – die Änderung kann ich nicht mehr einbauen.")
+                elif ev["code"] == "rr":
+                    try:
+                        regel = (self.brain.understand(rf["text"], {"hinweis": "Formuliere daraus EINE klare Regel"})
+                                 or {}).get("regel") or rf["text"]
+                    except Exception:      # noqa: BLE001
+                        regel = rf["text"]
+                    self.add_rule(regel)
+                else:
+                    self.tg.say("Alles klar, ich mache nichts damit.")
                 continue
             if ev["code"] in ("fa", "fn"):
                 if ev["code"] == "fa":
@@ -3077,6 +3125,7 @@ class Engine:
             self.st["followers"][self.today()] = self.st.get("_followers_now")
         if now.weekday() == 6 and now >= self.at(self.k["report_at"]) and self.once("woche"):
             self.weekly()
+            self.step("lernrunde", self.lernrunde)
 
     def insights(self):
         cutoff = self.ts() - 7 * 86400
@@ -3134,6 +3183,46 @@ class Engine:
         out = self.root / "reports" / f"{week}.md"
         out.parent.mkdir(exist_ok=True)
         out.write_text(md, encoding="utf-8")
+
+    def geloeschte_posts(self):
+        """Welche unserer Posts der letzten 14 Tage sind nicht mehr im Profil? Die hast du gelöscht – starkes Signal."""
+        if self.graph is None:
+            return []
+        try:
+            online = {m["id"] for m in self.graph.own_media(limit=60)}
+        except Exception as e:      # noqa: BLE001
+            self.log(f"lernrunde: eigene Posts nicht lesbar ({str(e)[:60]})")
+            return []
+        return [p for p in self.st["posted"] if p.get("ig") and self.ts() - p["ts"] < 14 * 86400
+                and p.get("kind") in ("feed", "reel") and p["ig"] not in online]
+
+    def lernrunde(self):
+        """Einmal pro Woche: Die Engine wertet selbst aus, was du gelöscht oder verworfen hast und was gut lief, und
+        schlägt dir daraus höchstens drei Regeln vor – annehmen per Knopf, ohne Tippen."""
+        weg = self.geloeschte_posts()
+        verworfen = [a for a in self.st.get("verworfen", []) if self.ts() - a["ts"] < 7 * 86400]
+        woche = [p for p in self.st["posted"] if self.ts() - p["ts"] < 7 * 86400 and p.get("kind") != "story"]
+        bewertet = sorted(((self.st["stats"].get(p.get("ig", ""), {}).get("total_interactions") or 0, p) for p in woche),
+                          key=lambda x: x[0], reverse=True)
+        data = {
+            "von_dir_geloescht": [{"hook": " ".join(p.get("hook") or []), "rubrik": p.get("rubric")} for p in weg],
+            "von_dir_verworfen": [{"hook": " ".join(a["draft"].get("hook") or []), "grund": a.get("grund", "")[:200]}
+                                  for a in verworfen],
+            "am_besten": [{"hook": " ".join(p.get("hook") or []), "rubrik": p.get("rubric"), "interaktionen": n}
+                          for n, p in bewertet[:3]],
+            "am_schwaechsten": [{"hook": " ".join(p.get("hook") or []), "rubrik": p.get("rubric"), "interaktionen": n}
+                                for n, p in bewertet[-3:]] if len(bewertet) > 3 else [],
+        }
+        if not any(data.values()):
+            return
+        r = self.brain.lernrunde(data) or {}
+        bericht, regeln = (r.get("bericht") or "").strip(), [x for x in (r.get("regeln") or []) if x][:3]
+        if bericht:
+            self.tg.say("📒 Wochenrückblick der Engine\n\n" + bericht[:1500])
+        for regel in regeln:
+            rid = f"w{int(self.ts())}{random.randint(10, 99)}"
+            self.st.setdefault("regelvorschlaege", {})[rid] = regel
+            self.tg.ask(f"Regelvorschlag: {regel}", [("✓ übernehmen", "wj"), ("✗ nein", "wn")], rid)
 
     # ── Aufräumen & Alarm ───────────────────────────────────
     def werkstatt_wache(self):
@@ -3288,6 +3377,7 @@ class Engine:
         for q in self.st["queue"]:
             q.pop("cover_jpeg", None)
         self.st["posted"] = self.st["posted"][-500:]
+        self.st["rueckfragen"] = {k: v for k, v in self.st.get("rueckfragen", {}).items() if v["ts"] > self.ts() - 3 * 86400}
         self.st["done"] = {k: v for k, v in self.st["done"].items()
                            if not re.match(r"\d{4}-\d{2}-\d{2}", k) or k[:10] >= (self.now() - timedelta(days=3)).date().isoformat()}
         self.st["used_photos"] = self.st["used_photos"][-300:]

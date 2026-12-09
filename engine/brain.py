@@ -385,6 +385,18 @@ JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|ort
 "dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"]}}]}}"""
         return self.llm.ask("pool", system, prompt, tier="write")
 
+    def lernrunde(self, data: dict) -> dict:
+        """Wochenrückblick: Was sagt uns die Woche? Daraus höchstens 3 konkrete, prüfbare Regeln."""
+        prompt = f"""Werte die Woche des Accounts aus. Das stärkste Signal: Posts, die der Chef GELÖSCHT oder VERWORFEN hat –
+daraus lernst du am meisten. Dann: was lief gut, was schwach (Interaktionen).
+Daten: {json.dumps(data, ensure_ascii=False)[:5000]}
+Bestehende Regeln (nichts doppelt vorschlagen): {self.rules[-2500:]}
+Schreib einen kurzen Rückblick (3–5 Sätze, ehrlich, konkret, ohne Floskeln) und schlage HÖCHSTENS 3 neue Regeln vor:
+jede ein Satz, konkret und prüfbar („Bei Personen-Posts nie ein Foto ohne die Person auf der Titelkachel“), keine
+Allgemeinplätze („mehr Qualität“). Lieber keine Regel als eine schwache.
+JSON: {{"bericht": "…", "regeln": ["…"]}}"""
+        return self.llm.ask("lernrunde", VOICE, prompt, tier="redaktion")
+
     def bild_recherche(self, pkg: dict, schon: list) -> dict:
         """Bildredakteur mit Internet: sucht echte Fotos, die genau das zeigen, worum es geht."""
         was = pkg.get("person") or " ".join(pkg.get("hook") or [])
@@ -558,6 +570,8 @@ def stub(task: str, prompt: str):
                            "risk": "gruen"} for n, i in enumerate(ids)]}
     if task == "bildwahl":
         return {"nr": 1, "warum": "test", "bildtext": "", "zeigen": True}
+    if task == "lernrunde":
+        return {"bericht": "Testwoche.", "regeln": ["Testregel"]}
     if task == "bildrecherche":
         return {"fotos": []}
     if task == "reelcheck":

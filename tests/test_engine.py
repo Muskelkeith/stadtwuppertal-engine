@@ -1231,3 +1231,42 @@ def test_ohne_passendes_foto_wird_weitergesucht(env, monkeypatch):
     photo, credit = e.pick_photo(q, pkg)
     assert photo is None and calls and q.get("_foto_fehlt")
     assert not e.urgent(q)
+
+
+def test_unklare_nachricht_wird_nachgefragt_statt_idee(env):
+    run, graph, store, feed = env
+    e, errs = run(datetime(2026, 12, 9, 12, 40, tzinfo=TZ))
+    n = len(e.st["ideen"])
+    e.understand({"type": "idea", "text": "Die Titel sind immer viel zu klein, das muss besser werden"})
+    assert len(e.st["ideen"]) == n
+    rid, rf = next(iter(e.st["rueckfragen"].items()))
+    e.tg.inbox = [{"type": "decision", "code": "ri", "item": rid}]
+    e.read_telegram()
+    assert len(e.st["ideen"]) == n + 1
+
+
+def test_wachhund_startet_neu_und_meldet(monkeypatch):
+    import engine.wachhund as w
+    from engine.config import Secrets
+    calls = []
+    monkeypatch.setattr(w, "letzte_speicherung", lambda: 1000.0)
+    monkeypatch.setattr(w, "laeuft_gerade", lambda: False)
+    monkeypatch.setattr(w, "_gh", lambda path, method="GET", **kw: calls.append((method, path)) or {})
+    monkeypatch.setattr(w, "chat_id", lambda s, r: "42")
+    sent = []
+    monkeypatch.setattr(w.requests, "post", lambda url, data=None, timeout=0: sent.append(data))
+    assert w.run({}, Secrets({"TELEGRAM_TOKEN": "x"}), None, now=1000 + 190 * 60) == "neu gestartet"
+    assert ("POST", "/actions/workflows/takt.yml/dispatches") in calls and sent and sent[0]["chat_id"] == "42"
+    assert w.run({}, Secrets({}), None, now=1000 + 10 * 60) == "ok"
+
+
+def test_lernrunde_schlaegt_regeln_per_knopf_vor(env):
+    run, graph, store, feed = env
+    run(datetime(2026, 11, 24, 13, 5, tzinfo=TZ))
+    e, errs = run(datetime(2026, 11, 24, 19, 50, tzinfo=TZ))
+    e.st["verworfen"] = [{"ts": e.ts(), "id": "x", "mode": "idee", "draft": {"hook": ["test"]}, "grund": "langweilig"}]
+    e.lernrunde()
+    rid, regel = next(iter(e.st["regelvorschlaege"].items()))
+    e.tg.inbox = [{"type": "decision", "code": "wj", "item": rid}]
+    e.read_telegram()
+    assert "Testregel" in e.brain.rules

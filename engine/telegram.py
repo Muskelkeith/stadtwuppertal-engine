@@ -43,6 +43,15 @@ class Telegram:
                          files={"photo": ("vorschau.jpg", jpeg, "image/jpeg")})
         return str(res["message_id"])
 
+    def ask(self, text: str, buttons, item_id: str):
+        """Textnachricht mit Knöpfen (z. B. Rückfrage: Idee, Änderung oder Regel?)."""
+        kb = {"inline_keyboard": [[{"text": t, "callback_data": f"{code}:{item_id}"} for t, code in buttons]]}
+        if not self.live or not self.chat:
+            self.outbox.append(("ask", item_id, text))
+            return "dry"
+        res = self._call("sendMessage", chat_id=self.chat, text=text[:4000], reply_markup=json.dumps(kb))
+        return str((res or {}).get("message_id", ""))
+
     def photo(self, jpeg: bytes, text: str):
         """Ein Bild mit Text, ohne Knöpfe. Langer Text geht als zweite Nachricht hinterher."""
         if not self.live or not self.chat:
