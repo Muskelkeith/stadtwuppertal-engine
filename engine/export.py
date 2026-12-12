@@ -24,7 +24,9 @@ def run(secrets, n=10):
             "hook": " ".join(p.get("hook") or []), "schild": pkg.get("schild"), "slides": pkg.get("slides"),
             "caption": q.get("caption"), "foto_nachweis": q.get("credit"), "foto_text": pkg.get("foto_text"),
             "person": pkg.get("person"), "farbe": p.get("farbe"), "stats": st.get("stats", {}).get(p.get("ig") or "", {}),
-            "quellen": [(i.get("source"), i.get("title")) for i in story.get("items", [])][:4] if story else None,
+            "story": {k: story.get(k) for k in ("title", "score", "herkunft", "zeitkritisch")} if story else None,
+            "quellen": [st.get("items", {}).get(i, {}).get("source") if isinstance(i, str) else i.get("source")
+                        for i in story.get("items", [])][:5] if story else None,
             "qa": q.get("qa_note"), "review": q.get("review_note") or q.get("draft_note"),
         })
     print("===EXPORT===")
