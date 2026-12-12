@@ -139,7 +139,7 @@ JSON: {{"items": [{{"id": "…", "story": "kurzer-slug", "title": "neutraler Tit
         return res.get("items", []) if isinstance(res, dict) else res
 
     # ── 2. Schreiben ────────────────────────────────────────
-    def write(self, mode: str, material: list[dict] | dict, note: str = "", recent_hooks=()) -> dict:
+    def write(self, mode: str, material: list[dict] | dict, note: str = "", recent_hooks=(), schluesse=()) -> dict:
         modes = {
             "meldung": "Schnelle Meldung: Was ist passiert, was bedeutet es für mich, was kann ich tun? Kachel plus so viele "
                        "Folgeslides, wie es braucht, um wirklich zu informieren (meist 1–3) – keine, wenn es selbsterklärend ist. "
@@ -180,7 +180,8 @@ es Stoff für mehrere wirklich gute Slides gibt. Lieber ein knackiger Einzelpost
 STOFF: Steht in einer Meldung „volltext“, ist das der ganze Artikel – nutze die konkreten Details daraus (Namen, Orte,
 Zahlen, Zeiten), nicht nur den Anriss.
 {('Hinweis: ' + note) if note else ''}
-Letzte Hooks (nicht wiederholen): {json.dumps(list(recent_hooks)[-12:], ensure_ascii=False)}
+Letzte Hooks (nicht wiederholen, und Themen daraus nicht nochmal mit reinpacken): {json.dumps(list(recent_hooks)[-12:], ensure_ascii=False)}
+{('Die letzten Captions endeten so – mach es diesmal anders: ' + json.dumps(list(schluesse)[-6:], ensure_ascii=False)) if schluesse else ''}
 Material:
 {json.dumps(material, ensure_ascii=False)[:9000]}
 
@@ -247,6 +248,12 @@ bei Nachrichten). Tests, die nicht passen, bekommen in tests den Wert null. Gehe
    hook, slides, caption komplett neu, wenn nötig).
 13. FRAGE (immer): Ist die Frage an die Leser absurd, konstruiert, beliebig oder eine Allerwelts-Frage? Streichen.
    Eine eigene Slide nur für eine Frage → streichen. Lieber gar keine Frage als eine dumme.
+14. ÜBERSCHRIFTEN (immer): Ist eine Slide-Überschrift eine W-Frage („was ist passiert?“, „warum?“, „und jetzt?“,
+   „wann und wo?“)? Mach eine Aussage, Zahl oder kleine Pointe daraus. Hook und Schild komplett klein geschrieben.
+15. SCHLUSS (immer): Endet die Caption mit einer Frage, auf die man nichts Eigenes antworten kann? Ersetz sie durch
+   eine knackige Zeile oder einen Tipp. Zuletzt gefragt wurde oft genug – Fragen sind die Ausnahme, nicht die Regel.
+16. EIN THEMA (immer): Mischt der Post zwei Themen? Das schwächere raus, vor allem wenn es in „Letzte Hooks“ schon
+   vorkommt. Superlative und Jubiläumszahlen exakt? Sonst einschränken oder streichen.
 11. AKTUALITÄT (immer): Jetzt ist {jetzt or 'unbekannt'} – der Post geht in der nächsten Stunde raus. Ist er dann noch
    aktuell? Vorbei (Warnung oder Nebel vom Morgen, Termin gelaufen, Sperrung aufgehoben, Meldung von vorgestern als
    neu verkauft) → "veraltet": true. Zeitangaben im Text („heute Morgen“, „gerade“) müssen zur Uhrzeit passen.
@@ -284,7 +291,10 @@ Passt keins wirklich: 0.
 bildtext: Titel für die Fotokachel, die das Foto groß und unverfiltert zeigt – ein guter Aufhänger, der neugierig
 macht und Foto und Geschichte verbindet, 3–7 Wörter, klein geschrieben, ohne Punkt am Ende („hier schläft er seit dem
 winter“, „so sieht die neue busbahn aus“). Kein neuer Fakt, nichts, was nicht stimmt; nie einen Namen behaupten, wenn
-du nicht sicher bist, dass er auf dem Foto ist. Sag nicht dasselbe wie der Hook. Fällt dir nichts Gutes ein: leer.
+du nicht sicher bist, dass er auf dem Foto ist. Sag nicht dasselbe wie der Hook. Der Titel behauptet nur, was das
+Foto beweist: Ist es ein Archiv-, Symbol- oder Wikimedia-Foto, nie „so sieht es gerade aus“, „so sah das zuletzt
+aus“, „so sieht silvester im tal aus“ – dann neutral sagen, was zu sehen ist („die trasse am tunnel schee“). Keine
+Ortsangabe, die das Foto nicht sicher zeigt. Fällt dir nichts Gutes ein: leer.
 zeigen: true, wenn das Foto gut genug ist, um es zusätzlich unverfiltert groß zu zeigen; false bei schwachen Fotos.
 JSON: {{"nr": 0-{n}, "warum": "kurz", "bildtext": "…", "zeigen": true}}"""
         return self.llm.ask_image("bildwahl", self.system, prompt, sheet_jpeg, tier="write", side=1600)
@@ -300,6 +310,8 @@ eine erfahrene Redakteurin mit Augenmaß, keine Erbsenzählerin."""
 2. Sind Bilder kaputt, leer oder offensichtlich falsch (Text passt nicht zum Foto)?
 3. Doppeln Schilder wörtlich den Hook? Tippfehler, die im fertigen Bild auffallen?
 Text des Pakets zum Abgleich: {json.dumps({k: pkg.get(k) for k in ("hook", "slides", "reel")}, ensure_ascii=False, default=lambda o: "")[:3000]}
+GEWOLLT, NIE BEANSTANDEN: Die Fotokachel (Foto in echten Farben, großer heller Titel, steht hinten) zeigt bewusst
+dasselbe Foto wie das eingefärbte Cover – so sieht man das Bild einmal richtig. Das ist keine Dopplung.
 Augenmaß: Unser Design setzt Text bewusst oben unter die Schiene, Freiraum darunter ist gewollt. Textkacheln ohne
 Foto sind erlaubt. Nicht jeder Post braucht eine Frage. Beanstande nur, was einen Post wirklich schlecht macht –
 nicht Geschmacksfragen oder Kleinigkeiten, die niemand beim Scrollen bemerkt.

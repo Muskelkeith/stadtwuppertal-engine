@@ -218,7 +218,13 @@ def _glyphen(x):
     if isinstance(x, list):
         return [_glyphen(v) for v in x]
     if isinstance(x, dict):
-        return {k: (_glyphen(v) if k not in ("caption", "sources", "hashtags") else v) for k, v in x.items()}
+        d = {k: (_glyphen(v) if k not in ("caption", "sources", "hashtags") else v) for k, v in x.items()}
+        # Hook und Schild immer klein (12.12.: „Friedrich-Ebert-Str.“ fiel aus dem Stil)
+        if isinstance(d.get("schild"), str):
+            d["schild"] = d["schild"].lower()
+        if isinstance(d.get("hook"), list):
+            d["hook"] = [h.lower() if isinstance(h, str) else h for h in d["hook"]]
+        return d
     return x
 
 
@@ -229,10 +235,10 @@ def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> lis
     fotoslide = photo is not None and (credit or pkg.get("fotoslide") is True) and pkg.get("fotoslide", True) \
         and _photo_ok(photo)   # nur Fotos mit Nachweis (in der Caption)
     out = [cover_ohne_gesichter(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, seed=seed)]
-    if fotoslide:          # das Bild einmal richtig zeigen: echte Farben, mit Nachweis
-        out.append(photo_slide(pkg, photo, credit, more=bool(slides), wagnis=wagnis, rnd=random.Random(seed)))
     for i, s in enumerate(slides):
-        out.append(follow(pkg, s, more=i < len(slides) - 1, wagnis=wagnis, rnd=random.Random(seed)))
+        out.append(follow(pkg, s, more=i < len(slides) - 1 or bool(fotoslide), wagnis=wagnis, rnd=random.Random(seed)))
+    if fotoslide:          # das Bild einmal richtig zeigen: echte Farben – hinten, nicht direkt nach dem Cover
+        out.append(photo_slide(pkg, photo, credit, more=False, wagnis=wagnis, rnd=random.Random(seed)))
     return out
 
 
@@ -274,12 +280,14 @@ def cover_ohne_gesichter(pkg, photo, more=True, wagnis=False, seed=None):
         return cover(pkg, photo, more=more, wagnis=wagnis, rnd=rnd())
     w, h = fit.size
     dy = max(u + 40 - y for (x, y, fw, fh, u) in hits)
-    if dy <= int(h * 0.35):
+    if dy <= int(h * 0.55):
         # Foto tiefer setzen, oben mit dem gespiegelten Bildrand auffüllen
         moved = Image.new("RGB", (w, h))
         moved.paste(fit, (0, dy))
-        top = fit.crop((0, 0, w, min(dy, h))).transpose(Image.FLIP_TOP_BOTTOM)
-        moved.paste(top.resize((w, dy)), (0, 0))
+        # oben auffüllen: obersten Bildstreifen weich gezogen statt gespiegelt (Spiegeln zeigte kopfstehende Gesichter)
+        from PIL import ImageFilter
+        top = fit.crop((0, 0, w, max(8, min(40, h)))).resize((w, dy)).filter(ImageFilter.GaussianBlur(18))
+        moved.paste(top, (0, 0))
         hits2, _ = _verdeckt(pkg, moved, more, wagnis, seed)
         if not hits2:
             return cover(pkg, moved, more=more, wagnis=wagnis, rnd=rnd())
@@ -287,7 +295,16 @@ def cover_ohne_gesichter(pkg, photo, more=True, wagnis=False, seed=None):
     hits3, _ = _verdeckt(ohne, fit, more, wagnis, seed)
     if not hits3:
         return cover(ohne, fit, more=more, wagnis=wagnis, rnd=rnd())
-    return cover(pkg, photo, more=more, wagnis=wagnis, rnd=rnd())
+    # Nichts ist ganz frei: die Variante nehmen, die am wenigsten Gesicht verdeckt (verschoben und/oder ohne Schild)
+    varianten = [(pkg, fit), (ohne, fit)]
+    if dy <= int(h * 0.55):
+        varianten += [(pkg, moved), (ohne, moved)]
+
+    def verdeckt(v):
+        hs, _ = _verdeckt(v[0], v[1], more, wagnis, seed)
+        return sum(max(0, min(fh, u - y)) * fw for (x, y, fw, fh, u) in hs)
+    best = min(varianten, key=verdeckt)
+    return cover(best[0], best[1], more=more, wagnis=wagnis, rnd=rnd())
 
 
 def _photo_ok(photo):
@@ -302,9 +319,11 @@ def _faces(img):
         import numpy as np
         g = cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2GRAY)
         out = []
-        for name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+        g = cv2.equalizeHist(g)            # alte, flaue Porträts (Domagk 10.12.) wurden sonst nicht erkannt
+        for name, nb in (("haarcascade_frontalface_default.xml", 5), ("haarcascade_frontalface_alt2.xml", 4),
+                         ("haarcascade_profileface.xml", 5)):
             casc = cv2.CascadeClassifier(cv2.data.haarcascades + name)
-            out += [tuple(int(v) for v in f) for f in casc.detectMultiScale(g, 1.1, 6, minSize=(56, 56))]
+            out += [tuple(int(v) for v in f) for f in casc.detectMultiScale(g, 1.1, nb, minSize=(44, 44))]
         return out
     except Exception:      # noqa: BLE001
         return []
@@ -349,7 +368,8 @@ def photo_slide(pkg: dict, photo: Image.Image, credit: str = "", more=True, wagn
             ds = ImageDraw.Draw(scrim)
             for k in range(scrim.height):
                 mid = abs(k - scrim.height / 2) / (scrim.height / 2)
-                ds.line((0, k, cd.W, k), fill=int(120 * (1 - mid) ** 1.6))
+                # kräftiger als zuvor (120): helle Schrift auf hellem Himmel war zweimal zu schwach
+                ds.line((0, k, cd.W, k), fill=int(185 * (1 - mid) ** 1.3))
             dark = Image.new("RGB", scrim.size, C["brombeer"])
             img.paste(dark, (0, y0 - 80), scrim)
             d = ImageDraw.Draw(img)

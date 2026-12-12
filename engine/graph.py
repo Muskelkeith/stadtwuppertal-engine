@@ -46,10 +46,21 @@ class GraphClient:
             try:
                 return self._req("GET", path, fields=fields.replace("{KINDER}", KINDER), **params)
             except GraphError as e:
-                if "children" not in str(e) and "(#100)" not in str(e):
+                if "reduce the amount of data" in str(e):
+                    pass                     # zu viel auf einmal: unten ohne Kinder und mit kleinerer Seite
+                elif "children" not in str(e) and "(#100)" not in str(e):
                     raise
-                self.kinder_ok = False
-        return self._req("GET", path, fields=fields.replace("{KINDER}", ""), **params)
+                else:
+                    self.kinder_ok = False
+        try:
+            return self._req("GET", path, fields=fields.replace("{KINDER}", ""), **params)
+        except GraphError as e:
+            # Meta: „Please reduce the amount of data you're asking for“ – Hashtag-Abfragen mit 50 Posts scheitern
+            # dauernd (11.12.: Fotopool #wuppertal/#meinwuppertal lieferten deshalb gar nichts). Kleiner nachfragen.
+            if "reduce the amount of data" not in str(e) or int(params.get("limit") or 25) <= 10:
+                raise
+            params = dict(params, limit=10)
+            return self._req("GET", path, fields=fields.replace("{KINDER}", ""), **params)
 
     # ── Einrichtung ─────────────────────────────────────────
     def discover_ig_user(self) -> tuple[str, str]:

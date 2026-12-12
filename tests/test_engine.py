@@ -120,7 +120,7 @@ def test_reel_abends_aus_dem_karussell(env, monkeypatch):
     e, errs = run(datetime(2026, 11, 24, 19, 50, tzinfo=TZ))
     assert not errs, errs
     assert not any(d[0] == "reel" for d in graph.done), "Mindestabstand zum Abend-Post hält das Reel zurück"
-    e, errs = run(datetime(2026, 11, 24, 21, 25, tzinfo=TZ))
+    e, errs = run(datetime(2026, 11, 24, 21, 55, tzinfo=TZ))   # 2 Stunden Abstand (Review 12.12.)
     assert any(d[0] == "reel" for d in graph.done), graph.done
 
 
@@ -1197,7 +1197,7 @@ def test_fotokachel_zeigt_bild_unverfiltert_mit_nachweis():
     pkg = {"rubric": "news", "hook": ["test", "post."], "slides": [{"head": "a", "body": "b"}], "foto_text": "der ort"}
     ims = render.carousel(pkg, ph, seed="x", credit="foto: @knipser")
     assert len(ims) == 3
-    px = ims[1].getpixel((540, 600))
+    px = ims[-1].getpixel((540, 600))           # Fotokachel steht hinten, nicht direkt nach dem Cover
     assert px[1] > 120 and px[0] < 90           # echtes Grün, nicht eingefärbt
     assert len(render.carousel(pkg, ph, seed="x")) == 2      # ohne Nachweis keine Fotokachel
 
@@ -1270,3 +1270,28 @@ def test_lernrunde_schlaegt_regeln_per_knopf_vor(env):
     e.tg.inbox = [{"type": "decision", "code": "wj", "item": rid}]
     e.read_telegram()
     assert "Testregel" in e.brain.rules
+
+
+def test_review_regeln_1212(env):
+    """Tagesgrenze, Abstand trotz „sofort“, Wetter nur einmal, Zeitungsfotos nie, Farben ausgeglichen."""
+    from engine import sources
+    assert not sources.bild_erlaubt({"name": "WZ"}, "foto: Schwartz, Anna (as) / WZ")
+    assert sources.bild_erlaubt({"name": "Wuppertaler Rundschau"}, "foto: Stadt Wuppertal / Wuppertaler Rundschau")
+    assert sources.bild_erlaubt({"name": "Polizei Wuppertal", "bilder": "honorarfrei"}, "")
+    run, graph, store, feed = env
+    e, errs = run(datetime(2026, 12, 13, 12, 0, tzinfo=TZ))
+    now = e.ts()
+    e.st["items"]["dwd:a"] = {"source": "Deutscher Wetterdienst", "stufe": 2}
+    e.st["items"]["dwd:b"] = {"source": "Deutscher Wetterdienst", "stufe": 3}
+    e.st["stories"]["w1"] = {"items": ["dwd:a"], "title": "böen"}
+    e.st["stories"]["w2"] = {"items": ["dwd:a"], "title": "böen später"}
+    e.st["stories"]["w3"] = {"items": ["dwd:b"], "title": "orkan"}
+    e.st["posted"].append({"kind": "feed", "day": e.today(), "ts": now - 600, "wetter": 2, "farbe": ["zitrone", "brombeer"]})
+    assert e.wetter_doppelt("w2") and not e.wetter_doppelt("w3")
+    # „sofort“ allein reicht nicht mehr für den Abstand – Chef und akute Warnung schon
+    assert not e.drängt({"id": "x", "sofort": True})
+    assert e.drängt({"id": "x", "chef": True})
+    e.st["items"]["dwd:b"]["gilt_bis"] = datetime.fromtimestamp(now + 3600, TZ).isoformat()
+    assert e.drängt({"id": "x", "story": "w3"})
+    c = e.pick_colors({"hook": ["a"]})
+    assert "zitrone" not in c and "brombeer" != c[0]

@@ -18,6 +18,8 @@ Wir sind der Account mit den besten Infos zur Stadt – nicht der mit den kürze
 - Ist ein Thema selbsterklärend, braucht es keine Folgeslides. Lieber eine starke Kachel als drei dünne.
 - Alte Kamellen nicht als Neuigkeit verkaufen: Was schon seit Tagen läuft, braucht einen neuen Dreh
   (Tipp, Vergleich, Frage an die Community) – sonst gar nicht.
+- Ein Post, ein Thema. Steckt im Material ein zweites Thema, bleibt es draußen – erst recht, wenn es schon
+  gepostet wurde (11.12.: der Radring steckte im Tunnel-Post, zwei Tage nachdem er eigenständig lief).
 
 ## 2 · Wie streng die Fakten sind, hängt vom Format ab
 - Reine News (Sperrung, Unfall, Warnung, Beschluss, Termin): alles muss stimmen. Keine Vermutung, kein Sticheln.
@@ -47,6 +49,10 @@ Wir sind der Account mit den besten Infos zur Stadt – nicht der mit den kürze
 - Zeitform und Logik prüfen: Vergangenes steht in der Vergangenheit („durften erst … mit“, nicht „dürfen“).
 - Vergleiche tragen die Aussage: „erst vier Monate nach dem Kaiser“ sagt mehr als zwei nackte Daten.
 - Jeder Satz baut auf dem vorigen auf. Kein Satz, der nur wiederholt, was die Kachel schon sagt.
+- Superlative („älteste“, „größte“, „erste“) und Jubiläumszahlen nur, wenn sie exakt stimmen. Im Zweifel
+  einschränken („älteste noch fahrende“) oder weglassen. Ein Jubiläum ist am Stichtag voll, danach läuft das
+  nächste Jahr (Schwebebahn: 125 Jahre am 1.3.2026 – im Dezember endet das Jubiläumsjahr, nicht „ihr 125. Jahr“).
+- Hook und Schild immer klein geschrieben, auch Straßen und Namen („friedrich-ebert-str.“).
 
 ## 5 · Humor steckt in der Sprache
 - Locker und warm erzählen, mit Augenzwinkern – nicht jeder Post braucht eine Pointe.
@@ -77,9 +83,24 @@ Die Leute sollen mitreden können, also bekommen sie erst den Stoff:
   (Wikimedia Commons, Urheber + Lizenz in die Caption), eingereichte Community-Fotos, eigene Grafik.
 - Fotos unter #meinwuppertal werden übernommen, wenn sie gut sind – mit @-Tag in der Caption. Wer widerspricht,
   dessen Foto kommt sofort raus (Entscheidung vom Chef).
-- Sonst nicht erlaubt: Fotos von Nachrichtenseiten oder fremden Accounts ohne Freigabe – auch nicht mit Quelle.
+- Sonst nicht erlaubt: Fotos von Nachrichtenseiten (WZ, Rundschau, Funke, Talzeit …) oder fremden Accounts ohne
+  Freigabe – auch nicht mit Quelle. Pressefotos von Stadt, Polizei, Feuerwehr, WSW und anderen Institutionen sind ok.
+- Der Satz auf der Fotokachel behauptet nur, was das Foto beweist. Ein Archiv- oder Symbolfoto nie als „so sieht es
+  gerade aus“ oder „so sah das zuletzt aus“ verkaufen – dann neutral sagen, was zu sehen ist („die trasse am tunnel schee“).
 
-## 9 · Programm wie ein gutes Radio
+## 9 · Überschriften und Schluss
+- Slide-Überschriften sind Aussagen, Zahlen oder kleine Pointen – keine W-Fragen. Nicht „was ist passiert?“,
+  „warum?“, „und jetzt?“, „wann und wo?“, sondern z. B. „200 meter, 30.000 euro“, „nur die verwaltung darf das“,
+  „sa ab 15 uhr, eintritt frei“.
+- Eine Frage an die Leute am Ende nur, wenn man wirklich etwas Eigenes dazu sagen kann (Erinnerung, Ort, Meinung) –
+  ungefähr bei jedem dritten Post. Sonst endet die Caption mit einer knackigen Zeile oder einem praktischen Tipp.
+  „Sach ma“ höchstens einmal am Tag.
+- Nicht jede Caption nach demselben Bauplan (Hooksatz, Fakten, Witz, Frage). Mal mit dem stärksten Detail
+  einsteigen, mal mit einer Zahl, mal mit einem trockenen Satz.
+- So klingt es gut: „Die Kurve singt diesmal Weihnachtslieder statt Schmähgesang.“ – „Glühwein vorglühen also
+  erlaubt.“ – „Reibekuchen statt Budenmeer.“
+
+## 9b · Programm wie ein gutes Radio
 - Gemischt: die großen Themen, die alle betreffen, und dazwischen das Interessante, auf das wir aufmerksam machen
   (Szene, Kultur, Leute, Projekte, Geschichte, Kurioses).
 - Niveau einen Tick über dem Durchschnitt, aber für alle verständlich. Ziel: richtig viele Leute erreichen.

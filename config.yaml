@@ -25,9 +25,10 @@ takt:
     abend:  {mo: spotlight, di: warum, mi: fact, do: events, fr: events, sa: damals, so: frag}
   reel_slot: "19:45"             # einmal am Tag: Reel aus dem besten Karussell
   report_at: "21:30"             # Tagesbericht per Telegram
-  max_feed_per_day: 7            # Eilmeldungen zählen mit, dürfen die Grenze aber reißen
+  max_feed_per_day: 4            # Review 12.12.: 6 Posts am Tag haben sich gegenseitig die Reichweite genommen.
+                                 # Eilmeldungen, akute Warnungen und was du selbst losschickst dürfen die Grenze reißen
   vorrat: 1                      # so viele fertige Posts liegen immer auf Halde (für „jetzt“ und leere Sendeplätze)
-  min_gap_min: 90                # Mindestabstand zwischen zwei Feed-Posts (außer Eilmeldung)
+  min_gap_min: 120               # Mindestabstand zwischen zwei Posts (außer Eilmeldung / akute Warnung / von dir)
   breaking_score: 8              # ab dieser Bewertung geht eine Meldung sofort raus
   followup_after_h: 0            # kein Nachdreh nach Uhr – echte Neuigkeiten kommen als Folgemeldung, sobald sie da sind
   freigabe_tage: 4               # Probephase: so viele Tage braucht jeder Post dein „Passt“ (0 = aus)

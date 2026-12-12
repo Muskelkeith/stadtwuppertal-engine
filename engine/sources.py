@@ -143,7 +143,8 @@ def fetch_rss(src: dict, cutoff: datetime, http=requests) -> list[dict]:
             items.append({"id": link or _id(src["name"], title), "source": src["name"], "kind": "rss",
                           "title": title, "summary": _clean(e.get("summary", ""))[:1500], "link": link,
                           "published": when.isoformat() if when else None, "image": img,
-                          "image_ok": (_image_credit(src) or f"foto: {src['name']}") if img else None})
+                          "image_ok": (_image_credit(src) or (f"foto: {src['name']}" if bild_erlaubt(src) else None))
+                          if img else None})
     return items
 
 
@@ -151,6 +152,21 @@ def fetch_rss(src: dict, cutoff: datetime, http=requests) -> list[dict]:
 MEDIEN = {"talzeit.wuppertal", "wuppertal.aktuell", "radiowuppertal", "wuppertalerrundschau", "wz_wuppertal",
           "wznewsline", "wdr", "wdrlokalzeit", "lokalzeitbergischesland", "bergischeblaulichtnews", "wuppertaltotal",
           "wuppertal_live", "wuppertallive", "rponline", "bild", "express"}
+
+
+# Wer darf als Fotograf eines Artikelbilds durchgehen? Nur Pressefotos von Ämtern/Institutionen (die sind zum
+# Abdruck gedacht). Zeitungsfotos (WZ, Rundschau, Funke …) nie – am 11.12. lief ein WZ-Foto, das darf nicht passieren.
+OFFIZIELL = re.compile(r"stadt wuppertal|polizei|feuerwehr|\bwsw\b|stadtwerke|presseportal|zoo wuppertal|"
+                       r"bergische universit|uni wuppertal|landesbetrieb|autobahn gmbh|deutsche bahn|\bdwd\b|"
+                       r"wetterdienst|stadtsparkasse|diakonie|caritas|bezirksregierung|land nrw|ministerium", re.I)
+
+
+def bild_erlaubt(src: dict | None, wer: str = "") -> bool:
+    """Artikel-/Feedbild nur, wenn die Quelle ihre Bilder freigibt (bilder: honorarfrei/freigabe), die Quelle selbst
+    eine Institution ist oder die Bildunterschrift eine Institution als Urheber nennt."""
+    src = src or {}
+    return bool(src.get("bilder") in ("honorarfrei", "freigabe") or OFFIZIELL.search(src.get("name", ""))
+                or OFFIZIELL.search(wer or ""))
 
 
 AGENTUR = re.compile(r"\bdpa\b|reuters|\bAP\b|associated press|getty|imago|picture.?alliance|\bAFP\b|shutterstock|"
@@ -248,7 +264,7 @@ def fetch_dwd(cfg: dict, http=requests) -> list[dict]:
         end = datetime.fromtimestamp(w["end"] / 1000, timezone.utc) if w.get("end") else None
         out.append({"id": f"dwd:{w.get('event')}:{w.get('start')}", "source": "Deutscher Wetterdienst",
                     "gilt_bis": end.isoformat() if end else None,
-                    "kind": "warning", "title": w.get("headline", "Wetterwarnung"),
+                    "kind": "warning", "title": w.get("headline", "Wetterwarnung"), "stufe": int(w.get("level", 0)),
                     "summary": f"{w.get('description', '')} {w.get('instruction', '')}".strip(),
                     "link": "https://www.dwd.de/warnungen", "published": start.isoformat() if start else None})
     return out

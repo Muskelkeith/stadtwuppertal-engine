@@ -102,6 +102,17 @@ class Engine:
         rules = (self.root / "data/redaktion.md").read_text(encoding="utf-8")
         learned = (self.store.get(RULES) or b"").decode("utf-8")
         lessons = (self.store.get(LESSONS) or b"").decode("utf-8")
+        # Selbst gelernte Bildregeln, die der Fotokachel widersprechen (Cover eingefärbt + dasselbe Foto in echten
+        # Farben ist gewollt): raus. Am 9.–12.12. hat so eine Lehre 4 von 11 Posts unnötig zurückgewiesen.
+        widerspruch = re.compile(r"(dasselbe|selbe|gleiche)s? (Foto|Bild)|Foto-?Wiederhol|Doppler|Dopplung", re.I)
+        if lessons and any(widerspruch.search(z) for z in lessons.splitlines()):
+            raus = [z for z in lessons.splitlines() if widerspruch.search(z)]
+            lessons = "\n".join(z for z in lessons.splitlines() if not widerspruch.search(z)) + "\n"
+            try:
+                self.store.put(LESSONS, lessons.encode("utf-8"))
+            except Exception:      # noqa: BLE001
+                pass
+            self._lehren_raus = raus
         vb = self.st.get("vorbild") or ""
         self.brain = Brain(self.llm, cfg, rules + ("\n" + learned if learned else "")
                            + ("\n\nSELBST GELERNT (aus Bildkontrolle und Kritik, verbindlich)\n" + lessons if lessons else "")
@@ -211,6 +222,9 @@ class Engine:
                 self.log(f"gedächtnis: sofortiges Sichern fehlgeschlagen ({str(e)[:80]})")
 
     def setup(self):
+        for z in getattr(self, "_lehren_raus", None) or []:
+            self.log(f"lehre entfernt (widerspricht der Fotokachel): {z.strip()[:120]}")
+        self._lehren_raus = []
         new_secret = _fp(self.s.IG_TOKEN) != self.st.get("ig_token_from") and not self.st.get("ig_direct")
         if self.graph is not None and (not self.st.get("ig_user_id") or new_secret):
             keep = self.st.get("ig_token")
@@ -657,8 +671,11 @@ class Engine:
         # Instagram-Accounts, die es nicht (mehr) als Business-/Creator-Account gibt: 7 Tage Pause, einmal melden
         fails = self.st.setdefault("quellen_fails", {})
         names_now = {e.split(":")[0].strip() for e in errs}
+        gefragt = {x["name"] for x in srcs}
         for n in list(fails):
-            if n not in names_now:
+            # nur zurücksetzen, wenn die Quelle diesmal wirklich abgefragt wurde und klappte – Instagram läuft nur alle
+            # 30 Min, die Website-Läufe dazwischen haben den Zähler bisher immer genullt (tote Accounts nie pausiert)
+            if n in gefragt and n not in names_now:
                 fails.pop(n)
         for e in errs:
             n = e.split(":")[0].strip()
@@ -1049,7 +1066,8 @@ class Engine:
 
     def activate(self, q, name):
         """Fertigen Vorrats-Post für einen Sendeplatz (oder „jetzt“) rausholen: Vorschau kommt sofort."""
-        q.update(evergreen=True, abgerufen=True, slot=name, sofort=(name == "jetzt"), due=self.ts(), created=self.ts())
+        q.update(evergreen=True, abgerufen=True, slot=name, sofort=(name == "jetzt"), chef=(name == "jetzt"),
+                 due=self.ts(), created=self.ts())
         try:
             imgs = [self.fetch_bytes(u) for u in q.get("media") or []]
         except Exception as e:      # noqa: BLE001 – Bilder weg? dann neu bauen
@@ -1266,8 +1284,12 @@ class Engine:
                     it["volltext"] = sources.fetch_article(it["link"], self.http)
                     img, cr = sources.article_photo(getattr(sources.fetch_article, "last_html", "") or "",
                                                     it.get("source", ""))
+                    quelle = next((x for x in self.cfg["sources"] + self.cfg.get("event_sources", [])
+                                   if x.get("name") == it.get("source")), None)
                     if cr in ("AGENTUR", "SYMBOLBILD"):
                         it["image_ok"] = None    # Agentur- oder Symbolfoto: nicht übernehmen
+                    elif cr and not sources.bild_erlaubt(quelle, cr):
+                        it["image_ok"] = None    # Zeitungs-/Redaktionsfoto: nie (nur Pressefotos von Institutionen)
                     elif img and not it.get("image"):
                         it["image"], it["image_ok"] = img, cr
                     elif it.get("image") and cr:
@@ -1303,6 +1325,10 @@ class Engine:
             return self.produce_submission(q)
         if q["mode"] == "fertig":
             return self.produce_ready(q)
+        if q.get("story") and not q.get("chef") and self.wetter_doppelt(q["story"], ausser=q["id"]):
+            q["status"] = "dropped"
+            self.log(f"wetter: {q['id']} entfällt – heute lief schon eine Warnung, die neue ist nicht schärfer")
+            return
         mat = self.material(q)
         if q["mode"] == "damals" and not mat:
             q["status"] = "dropped"
@@ -1337,7 +1363,8 @@ class Engine:
         if q.get("keep_pkg"):          # Text war schon geprüft, nur das Layout hatte einen Fehler → nur neu gestalten
             pkg, rev = q.pop("keep_pkg"), {"ok": True, "note": ""}
         else:
-            pkg = self.brain.write(q["mode"], text_mat, note=note, recent_hooks=recent)
+            schluesse = [p.get("schluss") for p in self.st["posted"][-8:] if p.get("kind") == "feed" and p.get("schluss")]
+            pkg = self.brain.write(q["mode"], text_mat, note=note, recent_hooks=recent, schluesse=schluesse)
             rev = self.brain.review(pkg, text_mat, jetzt=self.now().strftime("%A %d.%m.%Y, %H:%M Uhr"))
             if rev.get("veraltet"):
                 q["status"] = "dropped"
@@ -1447,7 +1474,7 @@ class Engine:
         credit = f"foto: @{h.group(1)}" if h else None
         qid = self.enqueue("idee", idea={"idee_von_jd": text, "foto_url": url, "credit": credit,
                                          "tag_user": h.group(1) if h else ""}, priority=True)
-        self.st["queue"][-1].update(sofort=True, kat="info")
+        self.st["queue"][-1].update(sofort=True, chef=True, kat="info")
         self.tg.say("Danke! Ich baue daraus einen Post mit deinem Foto und schicke dir gleich die Vorschau.")
         self.log(f"fotopost: {qid}")
 
@@ -1467,7 +1494,7 @@ class Engine:
         if e.get("foto_datei"):                       # Foto aus dem Repo, mit Nachweis
             nq["idea"] = dict(nq.get("idea") or {}, foto_datei=e["foto_datei"],
                               credit=e.get("foto_credit"), tag_user=e.get("foto_tag", ""))
-        nq.update(sofort=True, kat=orig.get("kat") or "info", remake_of=orig["id"],
+        nq.update(sofort=True, chef=True, kat=orig.get("kat") or "info", remake_of=orig["id"],
                   qa_note=("NEU MACHEN: Dieser Beitrag ist schon online und wird komplett neu gemacht – frisch geschrieben, "
                            "schöner gestaltet. Hinweis der Redaktion: " + (e.get("hinweis") or "")))
         if not nq.get("story") and orig.get("pkg"):
@@ -1614,29 +1641,38 @@ class Engine:
             pkg["rubric"] = "news"
 
     def pick_colors(self, pkg, foto=False):
-        """Das Raster soll bunt sein. Entscheidend ist die Farbe, die man im Raster SIEHT (Hauptfarbe): bei Textkacheln
-        der Hintergrund, bei Fotos die Duoton-Farbe – das war am 6.12. sieben von 16 Mal Kirsche, weil fast jedes Paar mit
-        Kirsche ein rotes Foto ergibt. Darum: die Hauptfarbe der letzten 3 Posts ist tabu, und über die letzten 12 gewinnt
-        die am seltensten gesehene Farbe."""
+        """Das Raster soll bunt sein. Gezählt werden BEIDE Farben eines Posts – nicht nur die „Hauptfarbe“: Am 6.12.
+        war es zu viel Kirsche, am 12.12. steckte Zitrone in 7 von 11 Posts, weil eingefärbte Fotos nur mit ihrer
+        dunklen Farbe zählten und Kirsche/Zitrone nur als Kirsche. Neuere Posts wiegen mehr; Farben der letzten drei
+        Posts und genau dieselben Paare werden teuer."""
         def pair(x):
-            return tuple(x.get("farbe") or render.PALETTES.get(x.get("rubric") or "news", render.PALETTES["news"]))
+            return tuple(x.get("farbe") or render.PALETTES.get(x.get("rubric") or "news", render.PALETTES["news"]))[:2]
 
         def haupt(x):
             return x.get("hauptfarbe") or render.hauptfarbe(pair(x), False)
         hist = [p for p in self.st["posted"] if p.get("kind") in ("feed", "reel")][-12:]
         hist += [dict(q["pkg"], kind="feed") for q in self.st["queue"]
                  if q["status"] in ("waiting", "ready") and q.get("pkg") and q["pkg"] is not pkg]
-        tabu = {haupt(x) for x in hist[-3:]}
-        recent_sets = {frozenset(pair(x)) for x in hist[-3:]}
+        hist = hist[-12:]
         count = {}
-        for x in hist:
-            count[haupt(x)] = count.get(haupt(x), 0) + 1
+        for i, x in enumerate(hist):
+            w = 1.0 + i / max(1, len(hist))            # neuere zählen mehr
+            for k, f in zip(pair(x), (1.0, 0.8)):
+                count[k] = count.get(k, 0) + w * f
+        letzte = [set(pair(x)) for x in hist[-3:]]
+        recent_sets = {frozenset(pair(x)) for x in hist[-3:]}
+        tabu = {haupt(x) for x in hist[-2:]}
         rnd = random.Random(" ".join(pkg.get("hook") or []))
-        cands = list(render.CANDY)
-        free = [c for c in cands if render.hauptfarbe(c, foto) not in tabu and frozenset(c) not in recent_sets] or \
-            [c for c in cands if render.hauptfarbe(c, foto) not in tabu] or cands
-        free.sort(key=lambda c: (count.get(render.hauptfarbe(c, foto), 0), rnd.random()))
-        return list(free[0])
+
+        def kosten(c):
+            k = count.get(c[0], 0) + 0.8 * count.get(c[1], 0)
+            k += 2.5 * sum((c[0] in s) + (c[1] in s) for s in letzte)
+            if frozenset(c) in recent_sets:
+                k += 20
+            if render.hauptfarbe(c, foto) in tabu:
+                k += 8
+            return k + rnd.random() * 1.5             # etwas Zufall, damit es nicht mechanisch rotiert
+        return list(min(render.CANDY, key=kosten))
 
     # ── Qualitätskontrolle ──────────────────────────────────
     @staticmethod
@@ -1844,6 +1880,44 @@ class Engine:
                 return hit
             q["_foto_fehlt"] = True
         return None, None
+
+    def wetter_stufe(self, slug):
+        """Höchste DWD-Warnstufe in einer Geschichte – None, wenn es keine Wetterwarnung ist."""
+        s = self.st["stories"].get(slug or "") or {}
+        st = [(self.st["items"].get(i) or {}) for i in s.get("items") or []]
+        st = [int(x.get("stufe") or 2) for x in st if x.get("source") == "Deutscher Wetterdienst"]
+        return max(st) if st else None
+
+    def wetter_doppelt(self, slug, ausser=None) -> bool:
+        """Wetter höchstens einmal am Tag (10./11.12.: Böen und Gewitter hintereinander, fast gleicher Inhalt).
+        Ein zweiter Wetterpost nur, wenn die Warnstufe steigt – sonst gehört das in die Story."""
+        stufe = self.wetter_stufe(slug)
+        if stufe is None:
+            return False
+        heute = [p.get("wetter") for p in self.st["posted"] if p.get("day") == self.today() and p.get("wetter")]
+        heute += [self.wetter_stufe(q.get("story")) for q in self.st["queue"] if q["id"] != ausser and q.get("story")
+                  and q["status"] in ("waiting", "ready") and q.get("story") != slug]
+        heute = [x for x in heute if x]
+        return bool(heute) and stufe <= max(heute)
+
+    def drängt(self, q) -> bool:
+        """Darf ein Post Abstand und Tagesgrenze reißen? Nur Eilmeldungen, was der Chef selbst losgeschickt hat,
+        und Warnungen/Sperrungen, die JETZT gelten (in den nächsten 6 Stunden enden) – nicht schon jede
+        zeitkritische Meldung (Tunnel zu am 30.12. ist kein Grund, 10 Minuten nach dem letzten Post zu senden)."""
+        if q.get("priority") or q.get("chef"):
+            return True
+        s = self.st["stories"].get(q.get("story") or "") or {}
+        if s.get("breaking") and s.get("score", 0) >= self.k["breaking_score"]:
+            return True
+        ends = []
+        for i in s.get("items") or []:
+            g = (self.st["items"].get(i) or {}).get("gilt_bis")
+            if g:
+                try:
+                    ends.append(datetime.fromisoformat(g).timestamp())
+                except ValueError:
+                    pass
+        return bool(ends) and min(ends) < self.ts() + 6 * 3600
 
     def urgent(self, q):
         """Eilt der Post (Sperrung, Warnung, Sofort-Meldung)? Dann nicht auf ein Foto warten."""
@@ -2924,7 +2998,8 @@ class Engine:
         body = "\n".join(l for l in body.split("\n")
                          if not re.search(r"EINTRAGEN|PLATZHALTER|\bTODO\b|^\s*(bild)?quelle:|^\s*foto:", l, re.I))
         parts = [body.strip()]
-        via = [s["name"] if isinstance(s, dict) else str(s) for s in pkg.get("sources", [])
+        via = [re.sub(r"\s*\((web|rss|instagram|presse|website)\)", "", s["name"] if isinstance(s, dict) else str(s),
+                      flags=re.I).strip() for s in pkg.get("sources", [])
                if (s.get("name") if isinstance(s, dict) else s)]
         if via:
             parts.append("quelle: " + ", ".join(dict.fromkeys(via)))
@@ -3001,9 +3076,17 @@ class Engine:
                 continue
             if q["kind"] in ("feed", "reel") and not q.get("priority"):
                 today = self.feed_today()
-                if len(today) >= self.k["max_feed_per_day"]:
+                # Obergrenze zählt nur Feed-Posts (das Reel des Tages hat seinen eigenen Platz)
+                if q["kind"] == "feed" and sum(p["kind"] == "feed" for p in today) >= self.k["max_feed_per_day"] \
+                        and not self.drängt(q):
+                    if q.get("story") and not q.get("evergreen") and now - q.get("created", now) > 14 * 3600:
+                        q["status"] = "dropped"       # Nachricht von gestern nicht als neu nachschieben
+                        self.tg.mark(q.get("tg"), "Tagesgrenze erreicht, inzwischen zu alt – nicht gepostet")
+                        self.log(f"tagesgrenze: {q['id']} zu alt geworden, entfällt")
                     continue
-                if today and now - today[-1]["ts"] < self.k["min_gap_min"] * 60 and not q.get("sofort"):
+                # Abstand gilt auch für „sofort“ – außer es drängt wirklich (11.12.: zwei Posts 10 Min auseinander,
+                # Reichweite 26 und 16 statt 100–150)
+                if today and now - today[-1]["ts"] < self.k["min_gap_min"] * 60 and not self.drängt(q):
                     continue
             self.step(f"veröffentlichen {q['id']}", self.publish_one, q)
 
@@ -3066,7 +3149,10 @@ class Engine:
                                   "reel_ok": bool(pkg.get("reel")), "label": bool(q.get("label")),
                                   "reel_bilder": sum(1 for t in (pkg.get("reel") or []) if t.get("bild")) >= 2,
                                   "farbe": pkg.get("farbe"), "hauptfarbe": pkg.get("hauptfarbe"), "kat": q.get("kat"),
-                                  "evergreen": bool(q.get("evergreen"))})
+                                  "evergreen": bool(q.get("evergreen")),
+                                  "wetter": self.wetter_stufe(q.get("story")) if q.get("story") else None,
+                                  "schluss": ([z for z in str(pkg.get("caption") or "").strip().splitlines() if z.strip()]
+                                              or [""])[-1][-140:]})
         if q.get("story"):
             self.st["stories"][q["story"]]["posted"] = True
         self.log(f"gepostet {q['kind']} {q['mode']}: {' '.join(pkg.get('hook', []))}")
@@ -3314,7 +3400,7 @@ class Engine:
         ok = self.plan_best("jetzt")
         new = self.st["queue"][n:]
         for q in new:
-            q.update(slot="jetzt", ersatz=0, sofort=True)
+            q.update(slot="jetzt", ersatz=0, sofort=True, chef=True)
         if ok and not new:
             return                      # kam aus dem Vorrat, Vorschau ist schon unterwegs
         if new:
