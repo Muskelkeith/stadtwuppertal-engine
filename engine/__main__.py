@@ -107,6 +107,9 @@ def main(argv):
         res = probe()
         print("probe:", res)
         sys.exit(1 if res["problems"] else 0)
+    if cmd == "export":
+        from .export import run as export
+        return export(s, int(argv[2]) if len(argv) > 2 and argv[2].isdigit() else 10)
     if cmd == "wachhund":
         from .wachhund import run as wach
         print("wachhund:", wach(cfg, s, Path(cfg["_root"])))

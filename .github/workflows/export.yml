@@ -1,0 +1,23 @@
+name: export
+
+# Nur lesen: gibt die letzten Posts mit Text und Arbeitsprotokoll aus (für die Auswertung). Ändert nichts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pyyaml cryptography
+      - env:
+          ENGINE_SECRETS: ${{ secrets.ENGINE_SECRETS }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m engine export 12
