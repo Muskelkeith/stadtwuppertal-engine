@@ -463,6 +463,19 @@ JSON: {{"ansaetze": ["…", "…", "…"], "gewaehlt": "der Ansatz in einem Satz
 "bild": ["konkreter Suchbegriff", "Commons-Kategorie auf Englisch, z. B. Stairs in Wuppertal"], "frage": "optional"}}"""
         return self.llm.ask("werkstatt", VOICE, prompt, tier="write", tools=["WebSearch", "WebFetch"])
 
+    def pool_sieb(self, titel: list[str], bekannt: list[str], geloescht: list[str]) -> dict:
+        """Welche Pool-Ideen sind Varianten voneinander oder von schon Gelaufenem/Gelöschtem?"""
+        prompt = f"""Ideenpool (Nummer: Titel):
+{chr(10).join(f"{i}: {t}" for i, t in enumerate(titel))}
+Schon gelaufen oder bereit: {json.dumps(bekannt[-90:], ensure_ascii=False)[:5000]}
+Vom Chef gelöscht: {json.dumps(geloescht, ensure_ascii=False)[:1200]}
+Streich jede Idee, die dasselbe Motiv hat wie etwas Gelaufenes oder Gelöschtes – auch anders formuliert („Welcher
+Berg ist bei Eis tabu?“, „Zwei Tüten, ein Berg“, „Endgegner mit dem Fahrrad“, „Navi schickt dich in die Treppe“,
+„Bus kommt den Berg nicht hoch“ = alles „Wuppertal ist steil“). Haben mehrere Pool-Ideen dasselbe Motiv
+(z. B. dreimal „Wo schaut ihr Silvester das Feuerwerk?“), bleibt nur die beste, die anderen streichen.
+JSON: {{"raus": [Nummern], "warum": "kurz"}}"""
+        return self.llm.ask("poolsieb", self.system, prompt, tier="triage")
+
     def wiederholung(self, thema: str, bekannt: list[str]) -> dict:
         """Ist das ein Motiv, das schon lief (oder gelöscht wurde) – auch anders formuliert?"""
         prompt = f"""Neues Thema: {thema}
@@ -663,6 +676,8 @@ def stub(task: str, prompt: str):
     if task == "werkstatt":
         return {"ansaetze": ["a", "b", "c"], "gewaehlt": "test-ansatz", "warum": "test", "hook_idee": "test",
                 "fakten": [{"fakt": "Testfakt", "quelle": "https://example.org"}], "bild": ["Treppe Wuppertal"]}
+    if task == "poolsieb":
+        return {"raus": []}
     if task == "wiederholung":
         return {"gleich": "tüten" in prompt.split("Schon gelaufen")[0].lower() and "berg" in prompt.lower(), "wie": "test"}
     if task == "bildrecherche":

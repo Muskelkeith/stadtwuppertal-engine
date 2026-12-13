@@ -1345,3 +1345,22 @@ def test_commons_kategorie_zuerst():
             return R({"query": {"pages": {}}})
     hits = commons.candidates("Stairs in Wuppertal", set(), http=H(), n=1)
     assert hits and hits[0]["kategorie"] == "Category:Stairs in Wuppertal" and "Knipser" in hits[0]["credit"]
+
+
+def test_pool_sieb_und_fundstelle(monkeypatch):
+    from engine import pool as ideenpool, sources
+
+    class B:
+        def pool_ideas(self, ctx):
+            return {"themen": [{"titel": "Lokalzeit-Fund", "rubrik": "fact", "fund": "https://wdr.de/x"}]}
+
+        def topic_gate(self, topics, **kw):
+            return {"urteile": [{"id": t["id"], "score": 8} for t in topics]}
+
+        def pool_sieb(self, titel, bekannt, geloescht):
+            return {"raus": [i for i, t in enumerate(titel) if "Berg" in t]}
+    monkeypatch.setattr(sources, "fetch_article", lambda url, http=None, chars=5000: "Text " * 200)
+    st = {"pool": [{"id": "a", "titel": "Welcher Berg ist euer Endgegner?", "rubrik": "kreativ", "score": 7,
+                    "quelle": {"text": ""}, "gepr2": True}], "posted": [], "queue": []}
+    n = ideenpool.refill(B(), st, 1000)
+    assert n == 1 and [p["titel"] for p in st["pool"]] == ["Lokalzeit-Fund"]

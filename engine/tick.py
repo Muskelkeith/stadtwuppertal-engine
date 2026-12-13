@@ -1186,7 +1186,10 @@ class Engine:
         # Jeden Tag frische Ideen (nicht nur, wenn der Pool leer wird); Ideen, die drei Wochen liegen, fliegen raus
         pool = self.st.setdefault("pool", [])
         pool[:] = [p for p in pool if p.get("rubrik") == "jahrestag" or self.ts() - p.get("ts", self.ts()) < 21 * 86400]
-        if self.ts() - self.st["done"].get("pool_ts", 0) < 86400 and all(p.get("gepr2") for p in pool):
+        if not self.st["done"].get("pool_sieb1"):      # einmalig: sofort neu auffüllen und sieben
+            self.st["done"]["pool_sieb1"] = self.ts()
+            self.st["done"]["pool_try"] = 0
+        elif self.ts() - self.st["done"].get("pool_ts", 0) < 86400 and all(p.get("gepr2") for p in pool):
             return
         if self.ts() - self.st["done"].get("pool_try", 0) < 6 * 3600:
             return
@@ -1199,7 +1202,8 @@ class Engine:
                              anderswo=anderswo, extra={"fundgrube": self.fundgrube(), "folgen": folgen,
                                                        "lernstand": self.lernstand()})
         self.st["done"]["pool_ts"] = self.ts()
-        self.log(f"ideenpool: {n} neue Themen recherchiert, {len(self.st.get('pool', []))} im Pool")
+        self.log(f"ideenpool: {self.st.get('pool_vorschlaege', '?')} vorgeschlagen, {n} neu aufgenommen, "
+                 f"{self.st.pop('pool_sieb', 0)} Wiederholungen aussortiert, {len(self.st.get('pool', []))} im Pool")
 
     def spotlight_pick(self):
         used = set(self.st["used"])

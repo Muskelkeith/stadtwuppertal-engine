@@ -57,6 +57,15 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
                 src = w
             elif w:
                 src = {**src, "text": src["text"] + "\n\n" + w["titel"] + ":\n" + w["text"][:5000]}
+        if not src and str(it.get("fund") or "").startswith("http"):
+            # bei der Netz-Recherche gefunden (Lokalzeit, Rundschau …): die Fundstelle selbst ist die Faktenbasis
+            try:
+                from . import sources
+                txt = sources.fetch_article(it["fund"], requests)
+            except Exception:      # noqa: BLE001
+                txt = ""
+            if len(txt) > 300:
+                src = {"titel": it.get("titel", ""), "text": txt, "url": it["fund"]}
         if it.get("rubrik") == "kreativ":       # Community-Frage: Fakten nur, wenn es einen Artikel zum Aufhänger gibt
             if not (it.get("aufhaenger") or "").strip():
                 continue                       # nackte Frage ohne Aufhänger: gar nicht erst in den Pool
@@ -88,6 +97,19 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
             c.update(score=v["score"], dreh=v.get("dreh") or c["dreh"], ts=now_ts, gepr2=True)
             pool.append(c)
             added += 1
+    # Sieb über den ganzen Pool: gleiche Motive (auch anders formuliert) und schon Gelaufenes raus. Eigener Schritt,
+    # weil die Themenkonferenz am 13.12. die sieben „Wuppertal ist steil“- und drei Silvester-Varianten durchließ.
+    if len(pool) > 1:
+        try:
+            sieb = brain.pool_sieb([p["titel"] for p in pool], schon, geloescht)
+            raus = {int(i) for i in sieb.get("raus") or [] if str(i).isdigit() and int(i) < len(pool)}
+        except Exception:      # noqa: BLE001
+            raus = set()
+        if raus:
+            st.setdefault("pool_used", []).extend(pool[i]["titel"] for i in raus)
+            pool[:] = [p for i, p in enumerate(pool) if i not in raus]
+            st["pool_sieb"] = len(raus)
+    st["pool_vorschlaege"] = len(ideas.get("themen") or [])
     st["pool"] = sorted(pool, key=lambda p: -p.get("score", 0))[:40]
     return added
 
