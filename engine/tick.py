@@ -1204,6 +1204,10 @@ class Engine:
         self.st["done"]["pool_ts"] = self.ts()
         self.log(f"ideenpool: {self.st.get('pool_vorschlaege', '?')} vorgeschlagen, {n} neu aufgenommen, "
                  f"{self.st.pop('pool_sieb', 0)} Wiederholungen aussortiert, {len(self.st.get('pool', []))} im Pool")
+        d = self.st.pop("pool_diag", None) or {}
+        if d and n == 0:
+            self.log(f"ideenpool warum nichts: {d.get('ohne_quelle')} ohne belegbare Quelle, {d.get('ohne_aufhaenger')} "
+                     f"ohne Aufhänger, zu schwach: {'; '.join(d.get('zu_schwach', [])[:8])}")
 
     def spotlight_pick(self):
         used = set(self.st["used"])

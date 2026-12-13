@@ -49,6 +49,8 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
                               "vorbild": vorbild_note[:1500], "heute": heute, "anderswo": anderswo[:1800],
                               **(extra or {})})
     cands = []
+    diag = {"ohne_quelle": 0, "ohne_aufhaenger": 0, "zu_schwach": []}
+    st["pool_diag"] = diag
     for i, it in enumerate(ideas.get("themen") or []):
         src = None
         for t in (it.get("wiki") or [])[:2]:      # beide Artikel lesen: oft steht die Auflösung erst im zweiten
@@ -68,9 +70,11 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
                 src = {"titel": it.get("titel", ""), "text": txt, "url": it["fund"]}
         if it.get("rubrik") == "kreativ":       # Community-Frage: Fakten nur, wenn es einen Artikel zum Aufhänger gibt
             if not (it.get("aufhaenger") or "").strip():
+                diag["ohne_aufhaenger"] += 1
                 continue                       # nackte Frage ohne Aufhänger: gar nicht erst in den Pool
             src = src or {"titel": "", "text": "", "url": ""}
         if not src:
+            diag["ohne_quelle"] += 1
             continue
         cands.append({"id": f"p{int(now_ts)}-{i}", "titel": it.get("titel", ""), "rubrik": it.get("rubrik", "fact"),
                       "dreh": it.get("dreh", ""), "datum": it.get("datum", ""), "quelle": src,
@@ -93,6 +97,8 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
             c["gepr2"] = True
     for c in cands:
         v = verdict.get(c["id"]) or {}
+        if (v.get("score") or 0) < 7:
+            diag["zu_schwach"].append(f"{c['titel'][:40]} ({v.get('score')})")
         if (v.get("score") or 0) >= 7:
             c.update(score=v["score"], dreh=v.get("dreh") or c["dreh"], ts=now_ts, gepr2=True)
             pool.append(c)
