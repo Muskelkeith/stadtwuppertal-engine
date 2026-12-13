@@ -31,5 +31,15 @@ def run(secrets, n=10):
         })
     print("===EXPORT===")
     print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+    print("===ALLE===")
+    alle = [{"tag": p.get("day"), "modus": p.get("mode"), "rubrik": p.get("rubric"), "hook": " ".join(p.get("hook") or []),
+             "ig": p.get("ig"), "geloescht": p.get("geloescht") or p.get("deleted")}
+            for p in st.get("posted", []) if p.get("kind") in ("feed", "reel")]
+    print(json.dumps({"posted": alle, "geloescht": st.get("geloescht") or st.get("deleted"),
+                      "pool": [(x.get("rubrik"), x.get("titel"), x.get("score")) for x in st.get("pool", [])],
+                      "pool_used": st.get("pool_used", [])[-60:],
+                      "vorrat": [(q["id"], q["status"], " ".join((q.get("pkg") or {}).get("hook") or []))
+                                 for q in st.get("queue", []) if q.get("vorrat")]},
+                     ensure_ascii=False, default=str))
     print("===LOG===")
     print("\n".join(str(x) for x in st.get("log", [])[-150:]))
