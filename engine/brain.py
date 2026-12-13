@@ -78,7 +78,8 @@ PACKAGE = """{
  "photo_queries": ["IMMER 3 Suchbegriffe für ein Hintergrundfoto der Kachel, vom Konkreten zum Allgemeinen – was man SIEHT, nicht das Thema.
                     Geht es um eine Person: der erste Suchbegriff ist ihr Name. Geht es um einen Ort/ein Gebäude: dessen Name.
                     z. B. Fahrrad-Post → 'Fahrräder Wuppertal', 'Fahrradständer viele Fahrräder', 'bicycles parked'.
-                    Erst mit Ort, dann ohne, der letzte auf Englisch"],
+                    Erst mit Ort, dann ohne, der letzte auf Englisch – gern im Stil einer Commons-Kategorie
+                    ('Stairs in Wuppertal', 'Christmas markets in Wuppertal'), dort liegen die passenden Fotos sortiert"],
  "visual": "foto|damals_heute|typo",   // was fürs Auge: Foto, damals/heute-Vergleich oder reine Typo
  "damals_query": "nur bei damals/heute", "heute_query": "nur bei damals/heute",
  "public_interest": true,   // informiert über eine Angelegenheit von öffentlichem Interesse (Nachrichten, Politik, Verkehr, Sicherheit)?
@@ -161,6 +162,9 @@ JSON: {{"items": [{{"id": "…", "story": "kurzer-slug", "title": "neutraler Tit
             "frag": "„sach ma, wuppertal?“: eine Frage zum Mitmachen, die Reaktionen auslöst – Ranking, Ortsfrage, Streitfrage "
                     "(z. B. „Wo liegt bei euch am meisten illegal abgeladener Müll?“). Darf zuspitzen und triggern, wertet aber "
                     "nie Menschen oder Gruppen ab. Keine Zahlen erfinden. Nicht wiederholen, was in letzte_fragen steht. "
+                    "Die Frage steht NIE nackt da: Kachel und Caption bauen auf dem Aufhänger (werkstatt/aufhaenger/fakten) auf – "
+                    "eine echte Treppe, eine Zahl, eine kleine Geschichte, die stimmt; die Frage kommt erst danach. "
+                    "photo_queries zuerst aus „bild“: das Foto zeigt genau das Motiv (die Treppe, nicht irgendeine Straße). "
                     "Gern an ein Thema aus zuletzt_gepostet anknüpfen (zweite Frage zur selben Geschichte, anderer Winkel). "
                     "Kachel + höchstens 1 Slide, Caption mit klarer Aufforderung zu kommentieren. rubric poll.",
             "spotlight": "„wer macht wat, wuppertal?“: Stell einen Account oder ein Projekt aus der Stadt vor, das gerade "
@@ -182,6 +186,8 @@ Zahlen, Zeiten), nicht nur den Anriss.
 {('Hinweis: ' + note) if note else ''}
 Letzte Hooks (nicht wiederholen, und Themen daraus nicht nochmal mit reinpacken): {json.dumps(list(recent_hooks)[-12:], ensure_ascii=False)}
 {('Die letzten Captions endeten so – mach es diesmal anders: ' + json.dumps(list(schluesse)[-6:], ensure_ascii=False)) if schluesse else ''}
+Steht im Material „werkstatt“: Das ist der recherchierte Ansatz. Bau den Post genau darum („gewaehlt“, „hook_idee“),
+nur mit dessen belegten Fakten (Quellen in sources), photo_queries zuerst aus werkstatt.bild.
 Material:
 {json.dumps(material, ensure_ascii=False)[:9000]}
 
@@ -237,7 +243,9 @@ bei Nachrichten). Tests, die nicht passen, bekommen in tests den Wert null. Gehe
 9. NIVEAU (immer): Würden Wuppertaler – und Auswärtige – das zu Ende lesen? Ist der stärkste Fakt vorne, der Dreh
    genutzt, Nischenwissen statt Allgemeinplatz? Wiederholt eine Slide nur die Kachel? Doppelt ein Schild oder eine
    Antwort-Option den Hook? Steht ein Datum als Untertitel, obwohl es nicht der Kern ist? Repariere das selbst.
-   Bleibt der Text trotz Reparatur langweilig oder banal → "langweilig": true.
+   Bleibt der Text trotz Reparatur langweilig oder banal → "langweilig": true. Maßstab: Würde jemand in Wuppertal
+   das einem Freund schicken oder etwas Eigenes drunter schreiben? Eine Frage ohne Inhalt davor, ein Zufallsfoto oder
+   ein Thema, das schon lief, ist langweilig.
 10. NAMEN (immer): Heißt alles so, wie man es in Wuppertal sagt? Keine offiziellen Langnamen, kein Zusatz
    „Wuppertal“ an lokalen Namen („der Zoo“, „das Tanztheater“), Schreibweise von Personen, Orten und Läden exakt wie
    im Material. Korrigiere selbst.
@@ -248,6 +256,8 @@ bei Nachrichten). Tests, die nicht passen, bekommen in tests den Wert null. Gehe
    hook, slides, caption komplett neu, wenn nötig).
 13. FRAGE (immer): Ist die Frage an die Leser absurd, konstruiert, beliebig oder eine Allerwelts-Frage? Streichen.
    Eine eigene Slide nur für eine Frage → streichen. Lieber gar keine Frage als eine dumme.
+13b. HOOK (immer): Versteht man den Hook in zwei Sekunden, als einen Gedanken? Telegrammstil aus Bruchstücken
+   („zwei tüten. ein berg. und getz?“) → ein klarer Satz. Slang/Regionalwort genau richtig benutzt? Sonst raus.
 14. ÜBERSCHRIFTEN (immer): Ist eine Slide-Überschrift eine W-Frage („was ist passiert?“, „warum?“, „und jetzt?“,
    „wann und wo?“)? Mach eine Aussage, Zahl oder kleine Pointe daraus. Hook und Schild komplett klein geschrieben.
 15. SCHLUSS (immer): Endet die Caption mit einer Frage, auf die man nichts Eigenes antworten kann? Ersetz sie durch
@@ -342,13 +352,21 @@ JSON: {{"art": "…", "antwort": "Antwort oder leer (bei tief, spam, beleidigung
         return self.llm.ask("dm", system, prompt, tier="write")
 
     # ── Themenprüfung VOR dem Schreiben ─────────────────────
-    def topic_gate(self, topics: list[dict]) -> dict:
+    def topic_gate(self, topics: list[dict], bekannt: list[str] | None = None, geloescht: list[str] | None = None) -> dict:
         system = self.system + """
 
 Du bist jetzt die Themenkonferenz. Du entscheidest, BEVOR etwas geschrieben wird, ob ein Thema überhaupt einen Post
 verdient. Streng bei Füllthemen, großzügig bei echten Nachrichten: Lieber kein Post als ein langweiliger – aber keine
 wichtige Wuppertal-Nachricht verschlafen."""
-        prompt = f"""Themen-Kandidaten: {json.dumps(topics, ensure_ascii=False)[:9000]}
+        extra = ""
+        if bekannt or geloescht:
+            extra = f"""
+WIEDERHOLUNG: Schon gelaufen oder bereit: {json.dumps(bekannt or [], ensure_ascii=False)[:5000]}
+Vom Chef GELÖSCHT: {json.dumps(geloescht or [], ensure_ascii=False)[:1500]}
+Ein Kandidat mit demselben Motiv wie etwas davon – auch anders formuliert – bekommt höchstens 3 (bei Gelöschtem 1).
+Mehrere Kandidaten mit demselben Motiv: nur der beste behält seinen Wert, die anderen höchstens 3.
+Eine Community-Frage ohne echten Aufhänger (konkreter Ort, Zahl, Geschichte) bekommt höchstens 5."""
+        prompt = f"""Themen-Kandidaten: {json.dumps(topics, ensure_ascii=False)[:9000]}{extra}
 Bewerte jedes Thema 1–10 nach einer Frage: Würden Leute in Wuppertal (und auch Auswärtige) beim Scrollen anhalten,
 es zu Ende lesen, kommentieren oder weitererzählen?
 Hoch (8–10): Menschen mit Geschichte, Kurioses und Nischenwissen, Damals/heute, Entscheidungen, die den Alltag
@@ -382,20 +400,78 @@ JSON: {{"urteile": [{{"id": "…", "score": 1-10, "warum": "ein Satz", "dreh": "
 
     def pool_ideas(self, ctx: dict) -> dict:
         system = self.system + "\n\nDu recherchierst jetzt zeitlose Wuppertal-Themen für den Ideenpool."
-        prompt = f"""Heute ist {ctx.get('heute', '')}. Schlag 24 Wuppertal-Themen vor, davon mindestens 6 kreativ – gemischt aus:
+        prompt = f"""Heute ist {ctx.get('heute', '')}. Schlag 24 Wuppertal-Themen vor, davon höchstens 4 kreativ – gemischt aus:
 kurios (Kuriositäten, Rekorde, Absurdes), fact (Nischenwissen, das kaum einer kennt), history (Damals, Wendepunkte,
 vergessene Geschichten), menschen (Originale, Erfinder, Künstler, Macher), orte (Ecken mit überraschender Geschichte),
 jahrestag (etwas, das in Wuppertal an einem Tag der NÄCHSTEN 14 TAGE passiert ist – mit "datum": "MM-TT"),
 kreativ (kleine, lustige Alltags- oder Jahreszeiten-Beobachtung als Frage an die Community, mit Wiedererkennungswert –
 auch Saisonales wie Weihnachtsmarkt, Glühwein, erster Schnee, Karneval, Sommer an der Trasse, Boulevard-Kram,
-z. B. „Wer kauft auf dem Weihnachtsmarkt eigentlich die Wolf-T-Shirts?“ – braucht keine Wikipedia).
+z. B. „Wer kauft auf dem Weihnachtsmarkt eigentlich die Wolf-T-Shirts?“). Eine kreativ-Idee ist NIE eine nackte
+Frage: Sie braucht einen echten Aufhänger („aufhaenger“: eine konkrete Treppe, Straße, Zahl, Geschichte, die stimmt –
+mit Wikipedia-Artikel, wenn es einen gibt) und ein Motiv, das man fotografiert finden kann („bild“, z. B. „Treppe
+Wuppertal Elberfeld“). Ohne Aufhänger: weglassen.
 Nicht das, was jeder weiß (Schwebebahn-Basics, „Aspirin kommt aus Wuppertal“) – sondern das Dahinter.
-Bereits gemacht oder im Pool (nicht wiederholen): {json.dumps(ctx.get('schon_gemacht', []), ensure_ascii=False)[:2500]}
+MOTIVE NICHT WIEDERHOLEN: Was unten steht, ist gelaufen, liegt bereit oder wurde vom Chef gelöscht. Auch keine
+Varianten davon – gleiches Motiv mit anderen Worten zählt als Wiederholung (Berg, Treppe, Steigung, „Endgegner“ mit
+Tüten, Rad oder Bus ist EIN Motiv). Pro Motiv höchstens eine Idee in deiner Liste.
+Schon da (nicht wiederholen): {json.dumps(ctx.get('schon_gemacht', []), ensure_ascii=False)[:6000]}
+Vom Chef gelöscht (solche Motive meiden): {json.dumps(ctx.get('geloescht', []), ensure_ascii=False)[:1200]}
 Was beim Vorbild gut läuft: {ctx.get('vorbild', '')}
+Was bei anderen Wuppertaler Accounts gerade deutlich überdurchschnittlich läuft (Ideen und Formate ruhig übernehmen –
+mit eigenem Dreh und eigenen Fakten, nie deren Text oder Fotos): {ctx.get('anderswo', '') or '–'}
+Sei neugierig: Such auch Themen, die hier noch nie vorkamen – Stadtteile, Berufe, Vereine, Rekorde, Bauwerke,
+Jahreszeit, was gerade in der Stadt passiert. Jede Runde soll mindestens die Hälfte ganz neue Motive bringen.
+RECHERCHIER IM NETZ, bevor du vorschlägst: WDR Lokalzeit Bergisches Land, Wuppertaler Rundschau, WZ, Radio Wuppertal,
+die-stadtzeitung.de, Boulevard (Bild, Express) mit Wuppertal-Bezug, Bergisches Land, Vereins- und Stadtteilseiten,
+alte Meldungen und Kuriositäten aus früheren Jahren. Es gibt riesig viel Wuppertal-Content – find die Perlen.
+Fundgrube – Meldungen der letzten Wochen, die nie ein Post wurden (oft steckt eine zeitlose Geschichte drin):
+{ctx.get('fundgrube', '') or '–'}
+Accounts, denen der Chef folgt (dort schauen, was läuft): {ctx.get('folgen', '') or '–'}
+So lief es bei uns (daraus lernen – mehr von dem, was gut lief, nichts wie das Gelöschte):
+{ctx.get('lernstand', '') or '–'}
 Gib zu jedem Thema (außer kreativ) 1–2 exakte deutsche Wikipedia-Artikeltitel an, in denen die Fakten stehen.
 JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|orte|jahrestag|kreativ", "datum": "MM-TT oder leer",
-"dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"]}}]}}"""
-        return self.llm.ask("pool", system, prompt, tier="write")
+"dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"], "aufhaenger": "nur bei kreativ", "bild": "Foto-Suchbegriff",
+"fund": "URL, wo du es gefunden hast"}}]}}"""
+        return self.llm.ask("pool", system, prompt, tier="write", tools=["WebSearch", "WebFetch"])
+
+    def ideen_werkstatt(self, idee: dict, kontext: dict) -> dict:
+        """Aus einer rohen Idee einen richtig guten Post machen – BEVOR geschrieben wird. Drei Ansätze, der stärkste
+        wird im Netz recherchiert, bis echte Fakten und ein Fotomotiv da sind. (13.12.: aus „Wuppertal ist steil“ kam
+        eine nackte Frage mit Zufallsfoto – dabei steckt darin eine echte Treppe mit Geschichte, ein Ranking, eine
+        Mutprobe, ein Damals-Foto …)"""
+        prompt = f"""Du bist die Ideen-Werkstatt eines Wuppertal-Instagram-Accounts. Rohe Idee:
+{json.dumps({k: v for k, v in idee.items() if k not in ('fakten',)}, ensure_ascii=False)[:2500]}
+Vorhandene Fakten: {str(idee.get('fakten') or '')[:2500] or '–'}
+Schon gelaufen (kein gleiches Motiv): {json.dumps(kontext.get('schon', [])[-40:], ensure_ascii=False)[:2500]}
+Vom Chef gelöscht (so nicht): {json.dumps(kontext.get('geloescht', []), ensure_ascii=False)[:800]}
+So lief es bei uns: {kontext.get('lernstand', '') or '–'}
+Schon verworfene Ansätze (nimm einen anderen): {json.dumps(idee.get('verworfene_ansaetze', []), ensure_ascii=False)}
+
+1. Denk dir DREI wirklich verschiedene Ansätze aus, was man aus der Idee machen kann: eine konkrete Geschichte (ein
+   echter Ort, ein Mensch, ein Ereignis), eine starke Zahl/ein Rekord, ein Kontrast damals/heute, ein Ranking mit
+   echten Orten, eine Challenge/Mutprobe, ein Insider-Wissen. Keine nackte Frage – eine Frage darf am Ende stehen,
+   aber der Post lebt vom Inhalt davor.
+2. Nimm den Ansatz, bei dem Leute in Wuppertal anhalten, ihn zu Ende lesen und ihn jemandem schicken würden.
+3. RECHERCHIER ihn im Netz, bis du 3–6 belegte, konkrete Fakten hast (Namen, Zahlen, Orte, Jahre) – mit Quelle.
+   Nichts erfinden; was du nicht belegen kannst, kommt nicht rein. Findest du nichts Belastbares: nimm den
+   nächsten Ansatz.
+4. Sag, welches Foto genau das zeigt (konkreter Ort/Gegenstand) und wo es frei zu finden sein könnte (Wikimedia
+   Commons-Kategorie, Stadt, Verein).
+JSON: {{"ansaetze": ["…", "…", "…"], "gewaehlt": "der Ansatz in einem Satz", "warum": "kurz",
+"hook_idee": "ein klarer Satz, in zwei Sekunden verstanden", "fakten": [{{"fakt": "…", "quelle": "URL"}}],
+"bild": ["konkreter Suchbegriff", "Commons-Kategorie auf Englisch, z. B. Stairs in Wuppertal"], "frage": "optional"}}"""
+        return self.llm.ask("werkstatt", VOICE, prompt, tier="write", tools=["WebSearch", "WebFetch"])
+
+    def wiederholung(self, thema: str, bekannt: list[str]) -> dict:
+        """Ist das ein Motiv, das schon lief (oder gelöscht wurde) – auch anders formuliert?"""
+        prompt = f"""Neues Thema: {thema}
+Schon gelaufen, bereit oder vom Chef gelöscht: {json.dumps(bekannt, ensure_ascii=False)[:5000]}
+Ist das neue Thema dasselbe Motiv wie eins davon – auch wenn es anders formuliert ist? Gleiches Motiv heißt: Leute
+würden sagen „hatten wir doch schon“ (z. B. „Welcher Berg ist bei Eis tabu?“ und „Zwei Tüten, ein Berg“ – beides
+„Wuppertal ist steil, wer leidet wo“). Ein neuer Aspekt einer laufenden NACHRICHT ist keine Wiederholung.
+JSON: {{"gleich": true/false, "wie": "das ähnliche Thema oder leer"}}"""
+        return self.llm.ask("wiederholung", self.system, prompt, tier="triage")
 
     def lernrunde(self, data: dict) -> dict:
         """Wochenrückblick: Was sagt uns die Woche? Daraus höchstens 3 konkrete, prüfbare Regeln."""
@@ -584,6 +660,11 @@ def stub(task: str, prompt: str):
         return {"nr": 1, "warum": "test", "bildtext": "", "zeigen": True}
     if task == "lernrunde":
         return {"bericht": "Testwoche.", "regeln": ["Testregel"]}
+    if task == "werkstatt":
+        return {"ansaetze": ["a", "b", "c"], "gewaehlt": "test-ansatz", "warum": "test", "hook_idee": "test",
+                "fakten": [{"fakt": "Testfakt", "quelle": "https://example.org"}], "bild": ["Treppe Wuppertal"]}
+    if task == "wiederholung":
+        return {"gleich": "tüten" in prompt.split("Schon gelaufen")[0].lower() and "berg" in prompt.lower(), "wie": "test"}
     if task == "bildrecherche":
         return {"fotos": []}
     if task == "reelcheck":

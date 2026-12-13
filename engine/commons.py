@@ -26,14 +26,44 @@ HIST_QUERIES = ["Elberfeld 1900", "Barmen 1900", "Elberfeld Neumarkt historisch"
                 "Nordbahn Wuppertal historisch"]
 
 
+WUPP = re.compile(r"wuppertal|elberfeld|barmen|vohwinkel|cronenberg|ronsdorf|beyenburg|langerfeld|heckinghausen|"
+                  r"uellendahl|sonnborn|katernberg|ölberg|luisenviertel|arrenberg|nordstadt", re.I)
+
+
+def kategorie(query: str, n=6, http=requests) -> list[dict]:
+    """Fotos aus einer passenden Commons-Kategorie („Stairs in Wuppertal“, „Treppen in Wuppertal“ …). Kategorien sind
+    von Menschen sortiert – da zeigt jedes Bild wirklich das Motiv, anders als bei der Volltextsuche, die am 13.12. für
+    „Treppe“ eine beliebige Straße lieferte. Nur Kategorien mit Wuppertal (oder einem Stadtteil) im Namen."""
+    r = http.get(API, params={"action": "query", "format": "json", "list": "search", "srnamespace": 14,
+                              "srsearch": query, "srlimit": 8}, headers=UA, timeout=30)
+    r.raise_for_status()
+    kats = [x["title"] for x in r.json().get("query", {}).get("search", []) if WUPP.search(x.get("title", ""))]
+    out = []
+    for kat in kats[:2]:
+        r = http.get(API, params={"action": "query", "format": "json", "generator": "categorymembers",
+                                  "gcmtitle": kat, "gcmtype": "file", "gcmlimit": 40, "prop": "imageinfo",
+                                  "iiprop": "url|extmetadata|size", "iiurlwidth": 1600}, headers=UA, timeout=30)
+        r.raise_for_status()
+        for hit in _treffer(r.json(), n - len(out)):
+            hit["kategorie"] = kat
+            out.append(hit)
+        if len(out) >= n:
+            break
+    return out
+
+
 def search(query: str, n=6, http=requests, pd_only=False) -> list[dict]:
     params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
               "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": 20, "prop": "imageinfo",
               "iiprop": "url|extmetadata|size", "iiurlwidth": 1600}
     r = http.get(API, params=params, headers=UA, timeout=30)
     r.raise_for_status()
+    return _treffer(r.json(), n, pd_only)
+
+
+def _treffer(data: dict, n: int, pd_only=False) -> list[dict]:
     out = []
-    for p in (r.json().get("query", {}).get("pages", {}) or {}).values():
+    for p in (data.get("query", {}).get("pages", {}) or {}).values():
         ii = (p.get("imageinfo") or [{}])[0]
         meta = ii.get("extmetadata", {})
         lic = _clean(meta.get("LicenseShortName", {}).get("value", ""))
@@ -117,14 +147,15 @@ def candidates(query, used: set, http=requests, n=4) -> list[dict]:
     base = [q for q in ([query] if isinstance(query, str) else list(query or [])) if q]
     queries = list(dict.fromkeys(v for q in base for v in variants(q)))
     out, seen = [], set(used)
-    for src in (search, openverse):
-        for q in queries:
+    # erst sortierte Kategorien (mit Wuppertal), dann Volltextsuche, dann Openverse
+    for src in (kategorie, search, openverse):
+        for q in (base if src is kategorie else queries):
             try:
                 for hit in src(q, http=http):
-                    if hit["page"] in seen or not passt(hit, q):
+                    if hit["page"] in seen or (src is not kategorie and not passt(hit, q)):
                         continue
                     seen.add(hit["page"])
-                    hit["credit"] = credit(hit) if src is search else \
+                    hit["credit"] = credit(hit) if src in (search, kategorie) else \
                         f"foto: {hit['artist']} / {hit['source']}, {hit['license']}"
                     out.append(hit)
                     if len(out) >= n:

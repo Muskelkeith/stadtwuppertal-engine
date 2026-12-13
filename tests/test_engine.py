@@ -668,7 +668,7 @@ def test_ideenpool_nur_belegt_und_gepruefter(monkeypatch):
             return {"themen": [{"titel": "Der Elefant Tuffi", "rubrik": "kurios", "dreh": "Sprung aus der Bahn", "wiki": ["Tuffi"]},
                                {"titel": "Erfundenes", "rubrik": "fact", "wiki": ["Gibtsnicht123"]},
                                {"titel": "Langweilig", "rubrik": "orte", "wiki": ["Rathaus"]}]}
-        def topic_gate(self, topics):
+        def topic_gate(self, topics, **kw):
             return {"urteile": [{"id": t["id"], "score": 9 if "Tuffi" in t["titel"] else 4} for t in topics]}
     monkeypatch.setattr(pool, "wiki", lambda t: None if "Gibtsnicht" in t else {"titel": t, "text": "Fakt.", "url": "u"})
     st = {}
@@ -1295,3 +1295,53 @@ def test_review_regeln_1212(env):
     assert e.drängt({"id": "x", "story": "w3"})
     c = e.pick_colors({"hook": ["a"]})
     assert "zitrone" not in c and "brombeer" != c[0]
+
+
+def test_ideen_und_wiederholung_1312(env):
+    """Gelöschtes wird gemerkt, Wiederholungen fliegen raus, Ideen gehen durch die Werkstatt, Commons-Kategorien."""
+    run, graph, store, feed = env
+    e, errs = run(datetime(2026, 12, 13, 12, 0, tzinfo=TZ))
+    now = e.ts()
+    e.st["posted"].append({"kind": "feed", "day": e.today(), "ts": now - 86400, "ig": "weg1",
+                           "hook": ["welcher", "berg", "ist", "bei", "eis", "tabu?"]})
+    e.st["geloescht_check"] = 0
+    e.gelöscht_merken()
+    assert e.st["posted"][-1].get("geloescht")
+    # Vorrat mit gleichem Motiv wird beim Rausholen verworfen
+    q = {"id": "v1", "status": "vorrat", "kind": "feed", "mode": "frag", "pkg": {"hook": ["zwei", "tüten.", "ein", "berg."]},
+         "idea": {"thema": "Tüten den Berg hoch"}}
+    e.st["queue"].append(q)
+    assert e.activate(q, "vormittag") is False and q["status"] == "dropped"
+    # Werkstatt läuft für Ideen und hängt belegte Fakten an
+    q2 = {"id": "f1", "status": "new", "kind": "feed", "mode": "frag", "idea": {"thema": "Treppen", "_gepr": True}}
+    mat = e.material(q2)
+    assert mat["werkstatt"]["fakten"] and "Treppe" in mat["werkstatt"]["bild"][0]
+    assert "gelöscht" in e.lernstand()
+
+
+def test_commons_kategorie_zuerst():
+    from engine import commons
+
+    class R:
+        def __init__(self, d):
+            self.d = d
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.d
+
+    class H:
+        def get(self, url, params=None, **k):
+            if params.get("list") == "search":
+                return R({"query": {"search": [{"title": "Category:Stairs in Germany"},
+                                               {"title": "Category:Stairs in Wuppertal"}]}})
+            if params.get("generator") == "categorymembers":
+                assert params["gcmtitle"] == "Category:Stairs in Wuppertal"
+                return R({"query": {"pages": {"1": {"title": "File:Jakobstreppe.jpg", "imageinfo": [{
+                    "url": "https://u/x.jpg", "descriptionurl": "https://c/x", "width": 2000,
+                    "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"}, "Artist": {"value": "Knipser"}}}]}}}})
+            return R({"query": {"pages": {}}})
+    hits = commons.candidates("Stairs in Wuppertal", set(), http=H(), n=1)
+    assert hits and hits[0]["kategorie"] == "Category:Stairs in Wuppertal" and "Knipser" in hits[0]["credit"]

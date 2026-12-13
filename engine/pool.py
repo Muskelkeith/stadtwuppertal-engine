@@ -28,12 +28,26 @@ def wiki(title: str, chars: int = 8000) -> dict | None:
     return None
 
 
-def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "") -> int:
-    """Pool auffüllen. Gibt die Zahl der neu aufgenommenen Themen zurück."""
+def bekannt(st, n_hooks=80) -> tuple[list[str], list[str]]:
+    """Was schon da war, in zeitlicher Reihenfolge (früher: list(set) – zufällige 60, das Gedächtnis war ein Würfel):
+    benutzte Pool-Titel, gepostete Hooks, Vorrat. Dazu getrennt: was der Chef gelöscht hat."""
+    used = list(dict.fromkeys(st.get("pool_used", [])))[-120:]
+    hooks = [" ".join(p.get("hook") or []) for p in st.get("posted", [])
+             if p.get("kind") in ("feed", "reel") and not p.get("geloescht")][-n_hooks:]
+    vorrat = [" ".join((q.get("pkg") or {}).get("hook") or []) or (q.get("idea") or {}).get("thema", "")
+              for q in st.get("queue", []) if q.get("status") in ("vorrat", "new", "waiting", "ready")]
+    geloescht = [" ".join(p.get("hook") or []) for p in st.get("posted", []) if p.get("geloescht")][-40:]
+    return [x for x in used + hooks + vorrat if x], geloescht
+
+
+def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo: str = "", extra=None) -> int:
+    """Pool auffüllen. Gibt die Zahl der neu aufgenommenen Themen zurück. Wiederholungen (auch anders formuliert)
+    und Motive, die der Chef gelöscht hat, fliegen in der Themenkonferenz raus – auch aus dem schon vorhandenen Pool."""
     pool = st.setdefault("pool", [])
-    used = set(st.setdefault("pool_used", []))
-    ideas = brain.pool_ideas({"schon_gemacht": list(used)[-60:] + [p["titel"] for p in pool],
-                              "vorbild": vorbild_note[:1500], "heute": heute})
+    schon, geloescht = bekannt(st)
+    ideas = brain.pool_ideas({"schon_gemacht": schon + [p["titel"] for p in pool], "geloescht": geloescht,
+                              "vorbild": vorbild_note[:1500], "heute": heute, "anderswo": anderswo[:1800],
+                              **(extra or {})})
     cands = []
     for i, it in enumerate(ideas.get("themen") or []):
         src = None
@@ -43,22 +57,35 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "") -> int:
                 src = w
             elif w:
                 src = {**src, "text": src["text"] + "\n\n" + w["titel"] + ":\n" + w["text"][:5000]}
-        if it.get("rubrik") == "kreativ":       # Community-Frage: braucht keine Fakten
-            src = {"titel": "", "text": "", "url": ""}
+        if it.get("rubrik") == "kreativ":       # Community-Frage: Fakten nur, wenn es einen Artikel zum Aufhänger gibt
+            if not (it.get("aufhaenger") or "").strip():
+                continue                       # nackte Frage ohne Aufhänger: gar nicht erst in den Pool
+            src = src or {"titel": "", "text": "", "url": ""}
         if not src:
             continue
         cands.append({"id": f"p{int(now_ts)}-{i}", "titel": it.get("titel", ""), "rubrik": it.get("rubrik", "fact"),
-                      "dreh": it.get("dreh", ""), "datum": it.get("datum", ""), "quelle": src})
-    if not cands:
+                      "dreh": it.get("dreh", ""), "datum": it.get("datum", ""), "quelle": src,
+                      "aufhaenger": it.get("aufhaenger", ""), "bild": it.get("bild", "")})
+    # alter Pool wird einmal mitgeprüft (dort lagen sieben Varianten von „Wuppertal ist steil“)
+    alt = [p for p in pool if not p.get("gepr2")]
+    pruef = cands + alt
+    if not pruef:
         return 0
-    verdict = {v.get("id"): v for v in (brain.topic_gate([{"id": c["id"], "titel": c["titel"], "rubrik": c["rubrik"],
-                                                            "dreh": c["dreh"], "fakten": c["quelle"]["text"][:600]}
-                                                           for c in cands]).get("urteile") or [])}
+    verdict = {v.get("id"): v for v in (brain.topic_gate(
+        [{"id": c["id"], "titel": c["titel"], "rubrik": c["rubrik"], "dreh": c["dreh"],
+          "aufhaenger": c.get("aufhaenger", ""), "fakten": c["quelle"]["text"][:500]} for c in pruef],
+        bekannt=schon, geloescht=geloescht).get("urteile") or [])}
     added = 0
+    for c in alt:
+        v = verdict.get(c["id"])
+        if v is not None and (v.get("score") or 0) < 7:
+            pool.remove(c)
+        else:
+            c["gepr2"] = True
     for c in cands:
         v = verdict.get(c["id"]) or {}
         if (v.get("score") or 0) >= 7:
-            c.update(score=v["score"], dreh=v.get("dreh") or c["dreh"], ts=now_ts)
+            c.update(score=v["score"], dreh=v.get("dreh") or c["dreh"], ts=now_ts, gepr2=True)
             pool.append(c)
             added += 1
     st["pool"] = sorted(pool, key=lambda p: -p.get("score", 0))[:40]

@@ -89,6 +89,10 @@ Die Leute sollen mitreden können, also bekommen sie erst den Stoff:
   gerade aus“ oder „so sah das zuletzt aus“ verkaufen – dann neutral sagen, was zu sehen ist („die trasse am tunnel schee“).
 
 ## 9 · Überschriften und Schluss
+- Der Hook ist in zwei Sekunden verstanden: ein Gedanke, ein Satz, den man so jemandem zurufen würde. Kein
+  Telegrammstil aus drei Bruchstücken („zwei tüten. ein berg. und getz?“, „fast 99 %. an 10 tagen hakte es.“).
+- Regionale Wörter und Slang nur, wenn sie genau stimmen und zum Bild passen. Hackenporsche ist der Einkaufstrolley,
+  den vor allem Ältere hinter sich herziehen – kein Wort für „alle mit Einkäufen“. Im Zweifel normales Deutsch.
 - Slide-Überschriften sind Aussagen, Zahlen oder kleine Pointen – keine W-Fragen. Nicht „was ist passiert?“,
   „warum?“, „und jetzt?“, „wann und wo?“, sondern z. B. „200 meter, 30.000 euro“, „nur die verwaltung darf das“,
   „sa ab 15 uhr, eintritt frei“.

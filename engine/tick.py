@@ -176,6 +176,7 @@ class Engine:
             self.step("postfach", self.check_dms)
             self.step("repost-kommentare", self.check_repost_comments)
             self.step("kommentare", self.check_comments)
+            self.step("gelöscht", self.gelöscht_merken)
             self.step("resonanz", self.resonanz_scan)
             self.step("ideenpool", self.refill_pool)
             self.step("vorbild-puls", self.snapshot_models)
@@ -1010,6 +1011,8 @@ class Engine:
         elif art == "pool":
             self.st["pool"].remove(x)
             self.st.setdefault("pool_used", []).append(x["titel"])
+            if self.wiederholt(x["titel"] + " – " + (x.get("aufhaenger") or x.get("dreh") or "")):
+                return False
             qid = self.enqueue_pool(x)
         elif art == "vorrat":
             return self.activate(x, name)
@@ -1060,12 +1063,32 @@ class Engine:
         p = pool[0]
         self.st["pool"].remove(p)
         self.st.setdefault("pool_used", []).append(p["titel"])
+        if self.wiederholt(p["titel"] + " – " + (p.get("aufhaenger") or p.get("dreh") or "")):
+            return
         self.enqueue_pool(p)
         self.st["queue"][-1].update(vorrat=True, kat=self.KAT.get(p["rubrik"], "wissen"), wert=p.get("score", 7))
         self.log(f"vorrat: baue „{p['titel'][:60]}“ auf Halde")
 
+    def wiederholt(self, thema, ausser=()) -> bool:
+        """Lief das Motiv schon (auch anders formuliert) oder hast du es gelöscht? Dann nicht bauen/posten."""
+        schon, geloescht = ideenpool.bekannt(self.st)
+        schon = [x for x in schon if x not in ausser]
+        try:
+            r = self.brain.wiederholung(thema, schon[-90:] + [f"GELÖSCHT: {g}" for g in geloescht])
+        except Exception as e:      # noqa: BLE001
+            self.log(f"wiederholungs-check: {str(e)[:60]}")
+            return False
+        if r.get("gleich"):
+            self.log(f"wiederholung: „{thema[:60]}“ ≈ „{str(r.get('wie', ''))[:60]}“ – fällt weg")
+            return True
+        return False
+
     def activate(self, q, name):
         """Fertigen Vorrats-Post für einen Sendeplatz (oder „jetzt“) rausholen: Vorschau kommt sofort."""
+        hook = " ".join(q["pkg"].get("hook") or [])
+        if not q.get("chef") and self.wiederholt(hook + " – " + (q.get("idea") or {}).get("thema", ""), ausser=(hook,)):
+            q["status"] = "dropped"       # lag fertig im Vorrat, inzwischen lief dasselbe Motiv
+            return False
         q.update(evergreen=True, abgerufen=True, slot=name, sofort=(name == "jetzt"), chef=(name == "jetzt"),
                  due=self.ts(), created=self.ts())
         try:
@@ -1160,12 +1183,21 @@ class Engine:
         return sorted(out, reverse=True)
 
     def refill_pool(self):
-        if len(self.st.get("pool", [])) >= 8 and self.ts() - self.st["done"].get("pool_ts", 0) < 2 * 86400:
+        # Jeden Tag frische Ideen (nicht nur, wenn der Pool leer wird); Ideen, die drei Wochen liegen, fliegen raus
+        pool = self.st.setdefault("pool", [])
+        pool[:] = [p for p in pool if p.get("rubrik") == "jahrestag" or self.ts() - p.get("ts", self.ts()) < 21 * 86400]
+        if self.ts() - self.st["done"].get("pool_ts", 0) < 86400 and all(p.get("gepr2") for p in pool):
             return
         if self.ts() - self.st["done"].get("pool_try", 0) < 6 * 3600:
             return
         self.st["done"]["pool_try"] = self.ts()
-        n = ideenpool.refill(self.brain, self.st, self.ts(), self.st.get("vorbild", ""), self.now().strftime("%d.%m.%Y"))
+        anderswo = "\n".join(self.st.get("resonanz_top", [])[:12])
+        fp = self.root / "data/folgen.txt"
+        folgen = " ".join(h for line in fp.read_text(encoding="utf-8").splitlines() if not line.startswith("#")
+                          for h in line.split())[:1200] if fp.exists() else ""
+        n = ideenpool.refill(self.brain, self.st, self.ts(), self.st.get("vorbild", ""), self.now().strftime("%d.%m.%Y"),
+                             anderswo=anderswo, extra={"fundgrube": self.fundgrube(), "folgen": folgen,
+                                                       "lernstand": self.lernstand()})
         self.st["done"]["pool_ts"] = self.ts()
         self.log(f"ideenpool: {n} neue Themen recherchiert, {len(self.st.get('pool', []))} im Pool")
 
@@ -1295,7 +1327,48 @@ class Engine:
                     elif it.get("image") and cr:
                         it["image_ok"] = cr      # Fotograf aus der Bildunterschrift statt nur Medienname
             return {"geschichte": s["title"], "meldungen": its}
-        return q.get("idea") or {}
+        idea = q.get("idea") or {}
+        if q["mode"] in ("frag", "rubrik", "idee", "kurios") and idea and not idea.get("werkstatt") \
+                and self.k.get("werkstatt", True):
+            # Ideen-Werkstatt: erst den stärksten Ansatz finden und recherchieren, dann schreiben
+            schon, geloescht = ideenpool.bekannt(self.st)
+            try:
+                w = self.brain.ideen_werkstatt(idea, {"schon": schon, "geloescht": geloescht,
+                                                      "lernstand": self.lernstand()})
+            except Exception as e:      # noqa: BLE001
+                self.log(f"werkstatt: {str(e)[:80]}")
+                w = {}
+            if w.get("gewaehlt") and w.get("fakten"):
+                idea["werkstatt"] = {k: w.get(k) for k in ("gewaehlt", "hook_idee", "fakten", "bild", "frage")}
+                self.log(f"werkstatt: {q['id']} → {str(w['gewaehlt'])[:100]}")
+            q["idea"] = idea
+        return idea
+
+    def lernstand(self) -> str:
+        """Was lief bei uns die letzten 30 Tage gut, was schlecht, was hast du gelöscht – kurz, für Ideen und Werkstatt."""
+        ps = [p for p in self.st["posted"] if p.get("kind") in ("feed", "reel") and self.ts() - p["ts"] < 30 * 86400]
+        def n(p):
+            return (self.st["stats"].get(p.get("ig") or "", {}) or {}).get("total_interactions") or 0
+        def h(p):
+            return " ".join(p.get("hook") or [])
+        ok = [p for p in ps if not p.get("geloescht") and p.get("ig") in self.st["stats"]]
+        ok.sort(key=n, reverse=True)
+        zeilen = ["gut: " + "; ".join(f"{h(p)} ({n(p)})" for p in ok[:6])]
+        if len(ok) > 8:
+            zeilen.append("schwach: " + "; ".join(f"{h(p)} ({n(p)})" for p in ok[-5:]))
+        weg = [h(p) for p in ps if p.get("geloescht")]
+        if weg:
+            zeilen.append("vom Chef gelöscht: " + "; ".join(weg[-8:]))
+        return "\n".join(zeilen)
+
+    def fundgrube(self) -> str:
+        """Meldungen der letzten Wochen, die nie ein Post wurden – oft steckt eine zeitlose Geschichte drin."""
+        gepostet = {i for q in self.st["queue"] for i in (self.st["stories"].get(q.get("story") or "", {}) or {}).get("items", [])}
+        alt = [it for it in self.st["items"].values()
+               if it.get("title") and it.get("id") not in gepostet and it.get("kind") not in ("warning", "autobahn")]
+        alt = alt[-400:]
+        random.Random(self.today()).shuffle(alt)
+        return "\n".join(f"- {it.get('source', '')}: {str(it['title'])[:110]}" for it in alt[:40])
 
     def produce(self):
         """Bauen, bis nichts Neues mehr ansteht. Scheitert ein Sendeplatz-Post, kommt der Ersatz noch im selben Takt."""
@@ -1351,7 +1424,8 @@ class Engine:
         text_mat = {k: v for k, v in mat.items() if not k.startswith("_")} if isinstance(mat, dict) else mat
         if not self.topic_ok(q, text_mat):
             return
-        recent = [" ".join(p.get("hook", [])) for p in self.st["posted"][-15:]]
+        recent = [" ".join(p.get("hook", [])) for p in self.st["posted"][-15:] if not p.get("geloescht")]
+        recent += ["VOM CHEF GELÖSCHT: " + " ".join(p.get("hook", [])) for p in self.st["posted"][-60:] if p.get("geloescht")]
         vb_note = ("EIGENSTÄNDIG: Das Material stammt (teils) von anderen Medien/Accounts. Erzähl es komplett eigenständig – "
                    "anderer Einstieg, anderer Aufbau, eigene Formulierungen, kein Satz darf ähnlich klingen. Bring "
                    "mindestens eine zusätzliche Einordnung oder einen Hintergrund, der sicher stimmt (Ort, Geschichte, "
@@ -1376,6 +1450,21 @@ class Engine:
         pkg.update(rev.get("fixes") or {})
         pkg["risk"] = max(pkg.get("risk", "gruen"), rev.get("risk", "gruen"), key=["gruen", "gelb", "rot"].index)
         pkg["public_interest"] = bool(rev.get("public_interest", pkg.get("public_interest")))
+        idee = q.get("idea") or {}
+        if rev.get("langweilig") and not q.get("eilig") and idee.get("werkstatt") and not q.get("chef"):
+            # Flach trotz Werkstatt: nicht am Text herumpolieren, sondern einen ANDEREN Ansatz suchen (einmal)
+            if q.get("ws_try"):
+                q["status"] = "dropped"
+                self.log(f"endkontrolle: {q['id']} bleibt flach – verworfen")
+                return
+            q["ws_try"] = 1
+            idee.setdefault("verworfene_ansaetze", []).append(idee["werkstatt"].get("gewaehlt"))
+            idee.pop("werkstatt", None)
+            q.update(status="new", qa_note="Der letzte Ansatz war zu flach: " + (rev.get("warum_langweilig") or
+                                                                                rev.get("note", "")))
+            self._redo = True
+            self.log(f"endkontrolle: {q['id']} zu flach – zurück in die Werkstatt, anderer Ansatz")
+            return
         if rev.get("langweilig") and rev.get("ok", True) and not q.get("rv_try") and not q.get("eilig"):
             rev["ok"] = False          # einmal nachschärfen, danach zählt das Urteil nicht mehr als Sperre
             rev["note"] = "Text noch zu flach: " + (rev.get("warum_langweilig") or rev.get("note", ""))
@@ -1390,6 +1479,16 @@ class Engine:
                              + self.draft_text(d) + "\n\n" +
                              (f"Ich baue jetzt Version {q['rv_try'] + 1}." if not legal and q["rv_try"] <= 2
                               else "Ich zeige dir den Post gleich zur Entscheidung."))[:3900])
+            wdh = re.search(r"wiederhol|dieselbe frage|fast dieselbe|fast das gleiche|schon gepostet|hatten wir|"
+                            r"ähnlich wie der letzte|abstand halten|zu nah an (dem|unserem) letzten", note, re.I)
+            if wdh and not legal and not q.get("chef") and (q.get("evergreen") or q["mode"] in
+                                                             ("frag", "rubrik", "idee", "damals", "kurios")):
+                # Ein Motiv, das schon lief, wird durch Umformulieren nicht neu (13.12.: „zwei tüten. ein berg.“
+                # nach „welcher berg ist bei eis tabu?“ – die Endkontrolle sah es, die Engine hat trotzdem repariert)
+                q["status"] = "dropped"
+                q["qa_note"] = "Wiederholung: " + note
+                self.log(f"endkontrolle: {q['id']} ist eine Wiederholung – verworfen statt repariert")
+                return
             if not legal and q["rv_try"] <= 1:
                 q.update(status="new", qa_note=(
                     f"ENDKONTROLLE hat die letzte Fassung beanstandet: {note} Repariere genau das. Erzähl nur, was das "
@@ -3275,12 +3374,31 @@ class Engine:
         if self.graph is None:
             return []
         try:
-            online = {m["id"] for m in self.graph.own_media(limit=60)}
+            media = self.graph.own_media(limit=80)
         except Exception as e:      # noqa: BLE001
-            self.log(f"lernrunde: eigene Posts nicht lesbar ({str(e)[:60]})")
+            self.log(f"gelöscht-check: eigene Posts nicht lesbar ({str(e)[:60]})")
             return []
-        return [p for p in self.st["posted"] if p.get("ig") and self.ts() - p["ts"] < 14 * 86400
+        online = {m["id"] for m in media}
+        ab = self.ts() - 14 * 86400
+        if len(media) >= 80:       # Liste abgeschnitten: nur bis zum ältesten gelieferten Post urteilen
+            try:
+                ab = max(ab, min(datetime.strptime(m["timestamp"], "%Y-%m-%dT%H:%M:%S%z").timestamp() for m in media))
+            except (KeyError, ValueError):
+                return []
+        return [p for p in self.st["posted"] if p.get("ig") and p["ts"] > ab
                 and p.get("kind") in ("feed", "reel") and p["ig"] not in online]
+
+    def gelöscht_merken(self):
+        """Alle 3 Stunden: Was hast du gelöscht? Das merkt sich die Engine sofort (nicht erst in der Wochenrunde) –
+        das Motiv ist dann für Ideenpool, Vorrat und Texter gesperrt. Am 9.12. gelöscht („welcher berg ist bei eis
+        tabu?“), am 13.12. kam dasselbe Motiv als „zwei tüten. ein berg.“ wieder, weil die Engine es nie erfahren hat."""
+        if self.ts() - self.st.get("geloescht_check", 0) < 3 * 3600:
+            return
+        self.st["geloescht_check"] = self.ts()
+        for p in self.geloeschte_posts():
+            if not p.get("geloescht"):
+                p["geloescht"] = True
+                self.log(f"gelöscht bemerkt: „{' '.join(p.get('hook') or [])}“ – Motiv gesperrt")
 
     def lernrunde(self):
         """Einmal pro Woche: Die Engine wertet selbst aus, was du gelöscht oder verworfen hast und was gut lief, und
@@ -3412,6 +3530,8 @@ class Engine:
     def enqueue_pool(self, p):
         if p["rubrik"] == "kreativ":
             return self.enqueue("frag", idea={"_gepr": True, "thema": p["titel"], "dreh": p["dreh"], "rubrik": "kreativ",
+                                              "aufhaenger": p.get("aufhaenger", ""), "bild": p.get("bild", ""),
+                                              "fakten": (p.get("quelle") or {}).get("text", "")[:5000],
                                               "letzte_fragen": [" ".join(x.get("hook", [])) for x in self.st["posted"][-30:]
                                                                 if x.get("mode") == "frag"]})
         return self.enqueue("rubrik", idea={"_gepr": True, "thema": p["titel"], "dreh": p["dreh"], "rubrik": p["rubrik"],
