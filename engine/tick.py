@@ -1010,9 +1010,10 @@ class Engine:
                 self.st["queue"][-1]["sofort"] = True
         elif art == "pool":
             self.st["pool"].remove(x)
-            self.st.setdefault("pool_used", []).append(x["titel"])
-            if self.wiederholt(x["titel"] + " – " + (x.get("aufhaenger") or x.get("dreh") or "")):
+            if self.wiederholt(x["titel"] + " – " + (x.get("aufhaenger") or x.get("dreh") or ""), ausser=(x["titel"],)):
+                self.st.setdefault("pool_used", []).append(x["titel"])
                 return False
+            self.st.setdefault("pool_used", []).append(x["titel"])
             qid = self.enqueue_pool(x)
         elif art == "vorrat":
             return self.activate(x, name)
@@ -1062,9 +1063,10 @@ class Engine:
             return
         p = pool[0]
         self.st["pool"].remove(p)
-        self.st.setdefault("pool_used", []).append(p["titel"])
-        if self.wiederholt(p["titel"] + " – " + (p.get("aufhaenger") or p.get("dreh") or "")):
+        if self.wiederholt(p["titel"] + " – " + (p.get("aufhaenger") or p.get("dreh") or ""), ausser=(p["titel"],)):
+            self.st.setdefault("pool_used", []).append(p["titel"])
             return
+        self.st.setdefault("pool_used", []).append(p["titel"])
         self.enqueue_pool(p)
         self.st["queue"][-1].update(vorrat=True, kat=self.KAT.get(p["rubrik"], "wissen"), wert=p.get("score", 7))
         self.log(f"vorrat: baue „{p['titel'][:60]}“ auf Halde")
@@ -1218,8 +1220,8 @@ class Engine:
         self.log(f"ideenpool: {self.st.get('pool_vorschlaege', '?')} vorgeschlagen, {n} neu aufgenommen, "
                  f"{self.st.pop('pool_sieb', 0)} Wiederholungen aussortiert, {len(self.st.get('pool', []))} im Pool")
         d = self.st.pop("pool_diag", None) or {}
-        if d and n == 0:
-            self.log(f"ideenpool warum nichts: {d.get('ohne_quelle')} ohne belegbare Quelle, {d.get('ohne_aufhaenger')} "
+        if d:
+            self.log(f"ideenpool aussortiert: {d.get('ohne_quelle')} ohne belegbare Quelle, {d.get('ohne_aufhaenger')} "
                      f"ohne Aufhänger, zu schwach: {'; '.join(d.get('zu_schwach', [])[:8])}")
 
     def spotlight_pick(self):

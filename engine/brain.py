@@ -488,6 +488,8 @@ Das gilt auch, wenn
 - dasselbe Ereignis/dieselbe Veranstaltung/dasselbe Tier/dieselbe Person nochmal dran ist (Stadionsingen am 4. Advent),
 - dieselbe Debatte mit anderem Antrag oder anderem Dreh kommt (Drohnenshow statt Böller ↔ böllerfreie Innenstadt),
 - dasselbe Motiv anders formuliert ist („Welcher Berg ist bei Eis tabu?“ ↔ „Zwei Tüten, ein Berg“).
+KEINE Wiederholung: verschiedene Personen, Orte, Ereignisse oder Geschichten im selben Format (Sauerbruch und
+Dörpfeld sind zwei verschiedene Barmer – zwei Porträts sind ok). Es geht um dieselbe Sache, nicht um dieselbe Schublade.
 {"Bei Nachrichten: Eine echte FOLGEMELDUNG ist nur erlaubt, wenn sich etwas Entscheidendes geändert hat (Beschluss gefallen, Person/Tier gefunden, Ergebnis, Sperrung verlängert/aufgehoben, Täter gefasst) – dann update=true und in „neu“ genau das. Bloß neue Details, eine andere Quelle oder ein weiterer Antrag zur selben Debatte sind KEIN Update." if news else ""}
 JSON: {{"gleich": true/false, "update": true/false, "wie": "der frühere Post oder leer", "neu": "was wirklich neu ist oder leer"}}"""
         return self.llm.ask("wiederholung", self.system, prompt, tier="triage")
