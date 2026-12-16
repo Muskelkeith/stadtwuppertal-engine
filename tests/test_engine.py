@@ -1364,3 +1364,18 @@ def test_pool_sieb_und_fundstelle(monkeypatch):
                     "quelle": {"text": ""}, "gepr2": True}], "posted": [], "queue": []}
     n = ideenpool.refill(B(), st, 1000)
     assert n == 1 and [p["titel"] for p in st["pool"]] == ["Lokalzeit-Fund"]
+
+
+def test_nachricht_doppelt_aus_anderer_quelle(env):
+    """16.12.: Katze Carrie lief am 15. (Rundschau-Web) und am 16. nochmal (Rundschau-Instagram)."""
+    run, graph, store, feed = env
+    e, errs = run(datetime(2026, 12, 16, 12, 0, tzinfo=TZ))
+    e.st["posted"].append({"kind": "feed", "day": "2026-12-15", "ts": e.ts() - 86400, "ig": "c1",
+                           "hook": ["carrie", "ist", "gar", "nicht", "tot."],
+                           "thema": "carrie ist gar nicht tot. — Totgeglaubtes Tier: Die Katze Carrie sucht ihr Zuhause"})
+    e.st["stories"]["wer-kennt-carrie"] = {"title": "WER KENNT CARRIE?", "items": [], "score": 7}
+    q = {"id": "n1", "status": "new", "kind": "feed", "mode": "meldung", "story": "wer-kennt-carrie"}
+    e.st["queue"].append(q)
+    e.produce_one(q)
+    assert q["status"] == "dropped"
+    assert any("wiederholung" in l for l in e.st["log"][-5:]) if isinstance(e.st.get("log"), list) else True

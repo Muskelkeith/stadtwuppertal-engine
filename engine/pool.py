@@ -32,10 +32,20 @@ def bekannt(st, n_hooks=80) -> tuple[list[str], list[str]]:
     """Was schon da war, in zeitlicher Reihenfolge (früher: list(set) – zufällige 60, das Gedächtnis war ein Würfel):
     benutzte Pool-Titel, gepostete Hooks, Vorrat. Dazu getrennt: was der Chef gelöscht hat."""
     used = list(dict.fromkeys(st.get("pool_used", [])))[-120:]
-    hooks = [" ".join(p.get("hook") or []) for p in st.get("posted", [])
+    qs = {q.get("id"): q for q in st.get("queue", [])}
+
+    def thema(p):
+        if p.get("thema"):
+            return p["thema"]
+        q = qs.get(p.get("qid")) or {}
+        t = (st.get("stories", {}).get(q.get("story") or "") or {}).get("title") or (q.get("idea") or {}).get("thema", "")
+        return " — ".join(x for x in (" ".join(p.get("hook") or []), t) if x)
+    hooks = [f"{p.get('day', '')}: {thema(p)}" for p in st.get("posted", [])
              if p.get("kind") in ("feed", "reel") and not p.get("geloescht")][-n_hooks:]
-    vorrat = [" ".join((q.get("pkg") or {}).get("hook") or []) or (q.get("idea") or {}).get("thema", "")
-              for q in st.get("queue", []) if q.get("status") in ("vorrat", "new", "waiting", "ready")]
+    vorrat = ["BEREIT: " + " — ".join(x for x in (" ".join((q.get("pkg") or {}).get("hook") or []),
+                                                (st.get("stories", {}).get(q.get("story") or "") or {}).get("title")
+                                                or (q.get("idea") or {}).get("thema", "")) if x)
+              for q in st.get("queue", []) if q.get("status") in ("vorrat", "waiting", "ready")]
     geloescht = [" ".join(p.get("hook") or []) for p in st.get("posted", []) if p.get("geloescht")][-40:]
     return [x for x in used + hooks + vorrat if x], geloescht
 

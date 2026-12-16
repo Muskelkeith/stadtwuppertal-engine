@@ -476,14 +476,20 @@ Berg ist bei Eis tabu?“, „Zwei Tüten, ein Berg“, „Endgegner mit dem Fah
 JSON: {{"raus": [Nummern], "warum": "kurz"}}"""
         return self.llm.ask("poolsieb", self.system, prompt, tier="triage")
 
-    def wiederholung(self, thema: str, bekannt: list[str]) -> dict:
-        """Ist das ein Motiv, das schon lief (oder gelöscht wurde) – auch anders formuliert?"""
-        prompt = f"""Neues Thema: {thema}
-Schon gelaufen, bereit oder vom Chef gelöscht: {json.dumps(bekannt, ensure_ascii=False)[:5000]}
-Ist das neue Thema dasselbe Motiv wie eins davon – auch wenn es anders formuliert ist? Gleiches Motiv heißt: Leute
-würden sagen „hatten wir doch schon“ (z. B. „Welcher Berg ist bei Eis tabu?“ und „Zwei Tüten, ein Berg“ – beides
-„Wuppertal ist steil, wer leidet wo“). Ein neuer Aspekt einer laufenden NACHRICHT ist keine Wiederholung.
-JSON: {{"gleich": true/false, "wie": "das ähnliche Thema oder leer"}}"""
+    def wiederholung(self, thema: str, bekannt: list[str], news: bool = False) -> dict:
+        """Lief das Thema/Ereignis schon – auch anders formuliert, aus anderer Quelle, mit anderem Dreh?"""
+        prompt = f"""Neuer Post: {thema}
+Was schon lief (Datum: Hook — Thema), was bereitliegt und was der Chef gelöscht hat:
+{json.dumps(bekannt, ensure_ascii=False, indent=0)[:9000]}
+
+Ist der neue Post eine Wiederholung von etwas davon? Wiederholung heißt: Leute würden sagen „hatten wir doch schon“.
+Das gilt auch, wenn
+- dieselbe Sache aus einer anderen Quelle kommt (Rundschau-Website und Rundschau-Instagram, WZ und Talzeit),
+- dasselbe Ereignis/dieselbe Veranstaltung/dasselbe Tier/dieselbe Person nochmal dran ist (Stadionsingen am 4. Advent),
+- dieselbe Debatte mit anderem Antrag oder anderem Dreh kommt (Drohnenshow statt Böller ↔ böllerfreie Innenstadt),
+- dasselbe Motiv anders formuliert ist („Welcher Berg ist bei Eis tabu?“ ↔ „Zwei Tüten, ein Berg“).
+{"Bei Nachrichten: Eine echte FOLGEMELDUNG ist nur erlaubt, wenn sich etwas Entscheidendes geändert hat (Beschluss gefallen, Person/Tier gefunden, Ergebnis, Sperrung verlängert/aufgehoben, Täter gefasst) – dann update=true und in „neu“ genau das. Bloß neue Details, eine andere Quelle oder ein weiterer Antrag zur selben Debatte sind KEIN Update." if news else ""}
+JSON: {{"gleich": true/false, "update": true/false, "wie": "der frühere Post oder leer", "neu": "was wirklich neu ist oder leer"}}"""
         return self.llm.ask("wiederholung", self.system, prompt, tier="triage")
 
     def lernrunde(self, data: dict) -> dict:
@@ -679,7 +685,9 @@ def stub(task: str, prompt: str):
     if task == "poolsieb":
         return {"raus": []}
     if task == "wiederholung":
-        return {"gleich": "tüten" in prompt.split("Schon gelaufen")[0].lower() and "berg" in prompt.lower(), "wie": "test"}
+        neu = prompt.split("Was schon lief")[0].lower()
+        return {"gleich": ("tüten" in neu and "berg" in prompt.lower()) or ("carrie" in neu and "carrie" in prompt.split("Was schon lief")[1].lower()),
+                "update": False, "wie": "test"}
     if task == "bildrecherche":
         return {"fotos": []}
     if task == "reelcheck":

@@ -1069,24 +1069,37 @@ class Engine:
         self.st["queue"][-1].update(vorrat=True, kat=self.KAT.get(p["rubrik"], "wissen"), wert=p.get("score", 7))
         self.log(f"vorrat: baue „{p['titel'][:60]}“ auf Halde")
 
-    def wiederholt(self, thema, ausser=()) -> bool:
-        """Lief das Motiv schon (auch anders formuliert) oder hast du es gelöscht? Dann nicht bauen/posten."""
+    def thema_von(self, q, pkg=None) -> str:
+        """Worum geht es wirklich? Hooks allein („kurve wird chor.“) sagen das nicht – Geschichte/Idee + erster Satz."""
+        s = (self.st["stories"].get(q.get("story") or "") or {}).get("title") or ""
+        idee = q.get("idea") or {}
+        t = s or idee.get("thema") or idee.get("titel") or ""
+        pkg = pkg or q.get("pkg") or {}
+        cap = str(pkg.get("caption") or "").strip().split("\n")[0][:160]
+        hook = " ".join(pkg.get("hook") or [])
+        return " — ".join(x for x in (hook, t, cap) if x)
+
+    def wiederholt(self, thema, ausser=(), news=False, ergebnis=False):
+        """Lief das Motiv/Ereignis schon (auch anders formuliert, aus anderer Quelle) oder hast du es gelöscht?"""
         schon, geloescht = ideenpool.bekannt(self.st)
-        schon = [x for x in schon if x not in ausser]
+        schon = [x for x in schon if not any(a and a in x for a in ausser)]
         try:
-            r = self.brain.wiederholung(thema, schon[-90:] + [f"GELÖSCHT: {g}" for g in geloescht])
+            r = self.brain.wiederholung(thema, schon[-120:] + [f"GELÖSCHT: {g}" for g in geloescht], news=news)
         except Exception as e:      # noqa: BLE001
             self.log(f"wiederholungs-check: {str(e)[:60]}")
-            return False
-        if r.get("gleich"):
-            self.log(f"wiederholung: „{thema[:60]}“ ≈ „{str(r.get('wie', ''))[:60]}“ – fällt weg")
-            return True
-        return False
+            r = {}
+        if r.get("gleich") and not r.get("update"):
+            self.log(f"wiederholung: „{thema[:70]}“ ≈ „{str(r.get('wie', ''))[:70]}“ – fällt weg")
+        elif r.get("update"):
+            self.log(f"folgemeldung: „{thema[:60]}“ zu „{str(r.get('wie', ''))[:60]}“ – neu: {str(r.get('neu', ''))[:60]}")
+        if ergebnis:
+            return r
+        return bool(r.get("gleich")) and not r.get("update")
 
     def activate(self, q, name):
         """Fertigen Vorrats-Post für einen Sendeplatz (oder „jetzt“) rausholen: Vorschau kommt sofort."""
         hook = " ".join(q["pkg"].get("hook") or [])
-        if not q.get("chef") and self.wiederholt(hook + " – " + (q.get("idea") or {}).get("thema", ""), ausser=(hook,)):
+        if not q.get("chef") and self.wiederholt(self.thema_von(q), ausser=(hook,)):
             q["status"] = "dropped"       # lag fertig im Vorrat, inzwischen lief dasselbe Motiv
             return False
         q.update(evergreen=True, abgerufen=True, slot=name, sofort=(name == "jetzt"), chef=(name == "jetzt"),
@@ -1410,6 +1423,19 @@ class Engine:
             q["status"] = "dropped"
             self.log(f"wetter: {q['id']} entfällt – heute lief schon eine Warnung, die neue ist nicht schärfer")
             return
+        # JEDER Post (auch Nachrichten) wird vor dem Bauen gegen alles geprüft, was lief oder bereitliegt. Bisher nur
+        # Ideen/Vorrat – deshalb kamen am 15./16.12. Katze Carrie zweimal (Rundschau-Web, dann Rundschau-Instagram),
+        # Böllerverbot zweimal (Drohnenshow-Antrag, dann Verbotszonen-Antrag) und das Stadionsingen (10.12./16.12.).
+        if not q.get("chef") and not q.get("remake_of") and not q.get("wdh_ok"):
+            urteil = self.wiederholt(self.thema_von(q), news=bool(q.get("story")), ergebnis=True)
+            if urteil.get("gleich") and not urteil.get("update"):
+                q["status"] = "dropped"
+                return
+            if urteil.get("update"):
+                q["qa_note"] = ((q.get("qa_note") or "") + f"\nFOLGEMELDUNG zu „{urteil.get('wie', '')}“ (lief schon): "
+                                f"Sag gleich im Hook und im ersten Satz, was NEU ist ({urteil.get('neu', '')}). "
+                                "Nichts wiederholen, was der erste Post schon erzählt hat.").strip()
+            q["wdh_ok"] = True
         mat = self.material(q)
         if q["mode"] == "damals" and not mat:
             q["status"] = "dropped"
@@ -1489,8 +1515,7 @@ class Engine:
                               else "Ich zeige dir den Post gleich zur Entscheidung."))[:3900])
             wdh = re.search(r"wiederhol|dieselbe frage|fast dieselbe|fast das gleiche|schon gepostet|hatten wir|"
                             r"ähnlich wie der letzte|abstand halten|zu nah an (dem|unserem) letzten", note, re.I)
-            if wdh and not legal and not q.get("chef") and (q.get("evergreen") or q["mode"] in
-                                                             ("frag", "rubrik", "idee", "damals", "kurios")):
+            if wdh and not legal and not q.get("chef") and "FOLGEMELDUNG" not in (q.get("qa_note") or ""):
                 # Ein Motiv, das schon lief, wird durch Umformulieren nicht neu (13.12.: „zwei tüten. ein berg.“
                 # nach „welcher berg ist bei eis tabu?“ – die Endkontrolle sah es, die Engine hat trotzdem repariert)
                 q["status"] = "dropped"
@@ -3256,7 +3281,7 @@ class Engine:
                                   "reel_ok": bool(pkg.get("reel")), "label": bool(q.get("label")),
                                   "reel_bilder": sum(1 for t in (pkg.get("reel") or []) if t.get("bild")) >= 2,
                                   "farbe": pkg.get("farbe"), "hauptfarbe": pkg.get("hauptfarbe"), "kat": q.get("kat"),
-                                  "evergreen": bool(q.get("evergreen")),
+                                  "evergreen": bool(q.get("evergreen")), "thema": self.thema_von(q, pkg)[:300],
                                   "wetter": self.wetter_stufe(q.get("story")) if q.get("story") else None,
                                   "schluss": ([z for z in str(pkg.get("caption") or "").strip().splitlines() if z.strip()]
                                               or [""])[-1][-140:]})
