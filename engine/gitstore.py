@@ -36,7 +36,8 @@ class GitStore:
         self.token = token
         keys = [key_material] if isinstance(key_material, str) else list(key_material)
         # erster Schlüssel verschlüsselt, alle anderen entschlüsseln noch (Schlüsselwechsel ohne Datenverlust)
-        self.f = MultiFernet([Fernet(fernet_key(k)) for k in keys])
+        self._fernets = [Fernet(fernet_key(k)) for k in keys]
+        self.f = MultiFernet(self._fernets)
         self._neu_verschluesseln = False
         self.pages_dir = pages_dir
         self.wait_public = wait_public
@@ -91,7 +92,7 @@ class GitStore:
             blob = (d / "engine.bin").read_bytes()
             raw = self.f.decrypt(blob)
             try:
-                self.f._fernets[0].decrypt(blob)
+                self._fernets[0].decrypt(blob)
             except InvalidToken:
                 self.dirty = True            # mit altem Schlüssel gelesen → beim nächsten Speichern mit dem neuen
             self.data = {k: base64.b64decode(v) for k, v in json.loads(raw).items()}

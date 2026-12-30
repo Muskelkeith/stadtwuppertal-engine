@@ -2798,6 +2798,9 @@ class Engine:
         if art in ("spam", "beleidigung"):
             return
         answer = self.URL.sub("", r.get("antwort") or "").strip()
+        if self.ICH.search(answer):
+            self.log(f"dm-antwort verworfen (Ich-Form): {answer[:60]}")
+            answer = ""
         own = cnt.get(handle) == day
         total = sum(1 for d in cnt.values() if d == day)
         if art in ("smalltalk", "tipp") and answer and not own and total < 25:
@@ -2847,11 +2850,17 @@ class Engine:
             ids = {c["id"] for c in new}
             for a in (picks.get("antworten") or [])[:3]:
                 txt = self.URL.sub("", a.get("text") or "").strip()
+                if self.ICH.search(txt):
+                    self.log(f"kommentar-antwort verworfen (Ich-Form): {txt[:60]}")
+                    continue
                 if a.get("id") in ids and txt and done_today < 12:
                     self.graph.reply_comment(a["id"], txt)
                     done_today += 1
         self.st["done"][f"{day}:komm"] = done_today
         self.st["c_seen"] = {k: v for k, v in seen.items() if v > self.ts() - 14 * 86400}
+
+    # Der Account spricht als Entität („wir“), nie als einzelne Person (30.12.: „das finde ich auch“ unter einem Post)
+    ICH = re.compile(r"(?<![\wäöüß])(ich|mich|mir|mein|meine|meinen|meinem|meiner|meines|hab'?\s?ich|isch)(?![\wäöüß])", re.I)
 
     RAUS = re.compile(r"\b(raus|rausnehmen|lösch\w*|entfern\w*|nicht einverstanden|möchte (ich )?nicht|will (ich )?nicht|"
                       r"bitte nicht|nein|nicht ok|nicht okay|ohne (meine )?erlaubnis)\b", re.I)
