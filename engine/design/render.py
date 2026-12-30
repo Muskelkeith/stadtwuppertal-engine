@@ -228,15 +228,56 @@ def _glyphen(x):
     return x
 
 
+def akzent(bg, ink):
+    """Dritte Farbe für Zahl/Liste/Zitat/Fakt: kräftig, gut lesbar auf dem Hintergrund, nicht die Schriftfarbe."""
+    name = lambda c: next((k for k, v in C.items() if tuple(v) == tuple(c)), "")
+    b, i = name(bg), name(ink)
+    vorschlag = {"creme": ["kirsche", "brombeer"], "zitrone": ["kirsche", "brombeer"], "bubblegum": ["kirsche", "brombeer"],
+                 "kirsche": ["zitrone", "creme"], "brombeer": ["zitrone", "bubblegum"]}.get(b, ["kirsche"])
+    for k in vorschlag:
+        if k != i:
+            return C[k]
+    return ink
+
+
 def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> list[Image.Image]:
     pkg = _glyphen(pkg)
     rnd = random.Random(seed)
     slides = [s for s in (pkg.get("slides") or []) if (s.get("body") or s.get("head"))][:6]
+    layout = pkg.get("layout") or "foto"
+    if layout == "foto" and photo is None:
+        layout = "poster"
     fotoslide = photo is not None and (credit or pkg.get("fotoslide") is True) and pkg.get("fotoslide", True) \
-        and _photo_ok(photo)   # nur Fotos mit Nachweis (in der Caption)
-    out = [cover_ohne_gesichter(pkg, photo, more=bool(slides) or bool(fotoslide), wagnis=wagnis, seed=seed)]
+        and _photo_ok(photo) and layout != "damals"   # nur Fotos mit Nachweis (in der Caption)
+    more = bool(slides) or bool(fotoslide)
+    bg, ink = palette(pkg.get("rubric", "news"), wagnis, rnd, pkg.get("farbe"))
+    acc = akzent(bg, ink)
+    from . import layouts as L
+    try:
+        if layout == "zahl" and pkg.get("zahl"):
+            first = L.zahl(pkg, bg, ink, acc, more=more)
+        elif layout == "poster":
+            first = L.poster(pkg, bg, ink, acc, more=more)
+        elif layout == "damals" and photo is not None:
+            first = L.damals(pkg, photo, more=more)
+        elif layout == "lager" and len(pkg.get("options") or []) == 2:
+            first = L.lager({**pkg, "frage": pkg.get("frage") or " ".join(pkg.get("hook") or [])[:28]},
+                            bg, ink, ink, bg, more=more)
+        elif layout == "liste" and len(pkg.get("liste") or []) >= 3:
+            first = L.liste(pkg, bg, ink, acc, more=more)
+        elif layout == "zitat" and pkg.get("zitat"):
+            first = L.zitat(pkg, bg, ink, acc, more=more)
+        else:
+            first = cover_ohne_gesichter(pkg, photo, more=more, wagnis=wagnis, seed=seed)
+    except Exception:      # noqa: BLE001 – ein neues Layout darf nie den Post kosten
+        first = cover_ohne_gesichter(pkg, photo, more=more, wagnis=wagnis, seed=seed)
+    out = [first]
     for i, s in enumerate(slides):
-        out.append(follow(pkg, s, more=i < len(slides) - 1 or bool(fotoslide), wagnis=wagnis, rnd=random.Random(seed)))
+        m = i < len(slides) - 1 or bool(fotoslide)
+        if s.get("key") and len(str(s["key"])) <= 14:
+            out.append(L.fakt_slide(pkg, s, bg, ink, acc, more=m))
+        else:
+            out.append(L.text_slide(pkg, s, bg, ink, acc, more=m))
     if fotoslide:          # das Bild einmal richtig zeigen: echte Farben – hinten, nicht direkt nach dem Cover
         out.append(photo_slide(pkg, photo, credit, more=False, wagnis=wagnis, rnd=random.Random(seed)))
     return out

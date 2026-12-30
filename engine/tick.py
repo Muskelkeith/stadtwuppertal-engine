@@ -1656,8 +1656,10 @@ class Engine:
                 return
             q["caption"] = self.caption(pkg, credit)
             return self.render_reel(q, photo)
-        pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg, foto=photo is not None)
-        pkg["hauptfarbe"] = render.hauptfarbe(pkg["farbe"], photo is not None)
+        pkg["layout"] = pkg.get("layout") or self.waehle_layout(pkg, photo is not None, seed)
+        foto_cover = photo is not None and pkg["layout"] in ("foto", "damals")
+        pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg, foto=foto_cover)
+        pkg["hauptfarbe"] = render.hauptfarbe(pkg["farbe"], foto_cover)
         imgs = render.carousel(pkg, photo, wagnis=wagnis, seed=seed, credit=credit)
         if not self.qa_gate(q, imgs, pkg):
             return
@@ -1852,6 +1854,16 @@ class Engine:
             pkg["rubric"] = "fact"              # „was war“ nur für echte Geschichte
         if pkg.get("rubric") not in render.cd.LABELS:
             pkg["rubric"] = "news"
+
+    def waehle_layout(self, pkg, hat_foto, seed):
+        """Cover-Layout passend zum Inhalt, gewichtet nach dem Lernbuch, nie zweimal hintereinander dasselbe
+        (außer es passt nur eins). Foto-Cover nur mit einem Foto, das das Thema wirklich zeigt."""
+        from .design import layouts as L
+        opts = L.passende_cover(pkg, hat_foto)
+        letzte = [(p.get("merkmale") or {}).get("layout") for p in self.st["posted"] if p.get("kind") == "feed"][-3:]
+        wahl = lernen.waehle(self.st.get("lernbuch") or {}, "layout", opts, random.Random(seed), letzte=letzte)
+        self.log(f"layout: {wahl} (passend: {', '.join(opts)})")
+        return wahl
 
     def pick_colors(self, pkg, foto=False):
         """Das Raster soll bunt sein. Gezählt werden BEIDE Farben eines Posts – nicht nur die „Hauptfarbe“: Am 6.12.

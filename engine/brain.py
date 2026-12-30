@@ -59,7 +59,12 @@ PACKAGE = """{
                           // Hook stehen (Hook „reibekuchen oder bratwurst?“ → keine options; dann lieber Hook
                           // „wat kommt auf den pappteller?“ und options ["reibekuchen", "bratwurst"]).
                           // Auch das Schild sagt nie, was der Hook schon sagt – es ergänzt oder fehlt.
- "slides": [{"head": "kurze unterzeile (eine Frage oder ein Versprechen)", "body": "1–3 kurze Sätze, HÖCHSTENS 35 Wörter: konkret, mit Mehrwert, normale Groß-/Kleinschreibung"}],  // 0–4
+ "zahl": "NUR wenn eine einzelne Zahl DIE Nachricht ist (z. B. '49', '2.234', '1,5 mio.', '125'): die Zahl, höchstens 7 Zeichen – der Hook sagt dann, was sie bedeutet (Hook ohne die Zahl). Sonst leer",
+ "jahr": "bei Geschichte: das Jahr oder der Zeitraum, um den es geht ('1989', '1971/72'), sonst leer",
+ "liste": ["nur bei Rankings/Rekorden/Anlaufstellen: 3–5 kurze Einträge (je höchstens 6 Wörter), sonst []"],
+ "zitat": "nur wenn im Material ein echtes, wörtliches Zitat steht, das trägt (höchstens 25 Wörter) – nie erfinden, sonst leer",
+ "wer": "wer das Zitat gesagt hat (Name, Rolle), sonst leer",
+ "slides": [{"head": "kurze unterzeile – eine AUSSAGE oder Pointe, keine W-Frage", "key": "optional: eine Zahl oder ein Schlüsselwort, das auf dieser Kachel riesig steht ('2.234', '30.000 €', 'ab 15 uhr') – sonst leer", "body": "1–3 kurze Sätze, HÖCHSTENS 35 Wörter: konkret, mit Mehrwert, normale Groß-/Kleinschreibung"}],  // 0–4
           // KÜRZE: Instagram wird gewischt, nicht gelesen. Pro Slide ein Gedanke, höchstens 35 Wörter, lieber eine
           // Slide weniger. Gesamt über alle Slides höchstens ~120 Wörter. Was nicht reinpasst, kommt in die Caption.
           // Slides folgen dem bogen: eine Slide = ein Schritt. Erst erklären, dann darauf aufbauen – nichts voraussetzen
@@ -328,6 +333,9 @@ eine erfahrene Redakteurin mit Augenmaß, keine Erbsenzählerin."""
 Text des Pakets zum Abgleich: {json.dumps({k: pkg.get(k) for k in ("hook", "slides", "reel")}, ensure_ascii=False, default=lambda o: "")[:3000]}
 GEWOLLT, NIE BEANSTANDEN: Die Fotokachel (Foto in echten Farben, großer heller Titel, steht hinten) zeigt bewusst
 dasselbe Foto wie das eingefärbte Cover – so sieht man das Bild einmal richtig. Das ist keine Dopplung.
+GEWOLLT: Wir haben mehrere Cover-Layouts (Foto, riesige Zahl, Typo-Poster ohne Foto, Damals mit Schwarzweißfoto und
+Jahreszahl in Serifenschrift, zwei Lager oben/unten, Rangliste, Zitat) und zwei Folgekacheln (Text ohne Kasten,
+Fakt mit riesiger Zahl). Das ist Absicht, keine Uneinheitlichkeit.
 Augenmaß: Unser Design setzt Text bewusst oben unter die Schiene, Freiraum darunter ist gewollt. Textkacheln ohne
 Foto sind erlaubt. Nicht jeder Post braucht eine Frage. Beanstande nur, was einen Post wirklich schlecht macht –
 nicht Geschmacksfragen oder Kleinigkeiten, die niemand beim Scrollen bemerkt.

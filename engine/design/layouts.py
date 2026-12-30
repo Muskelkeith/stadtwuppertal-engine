@@ -223,8 +223,14 @@ def fakt_slide(pkg, slide, bg, ink, accent, more=False):
     kb = _block(cd.wrap(key, cd.brico(s, 800, 75), W - 2 * M)[:2], cd.brico(s, 800, 75), accent, lead=0.92)
     y = ry + S["xl"]
     _paste(img, kb.im, M - 4, y)
-    y += kb.im.height + S["xl"]
-    _body(img, slide.get("body", ""), ink, y, more, sizes=range(62, 44, -2))
+    y += kb.im.height + S["l"]
+    head = (slide.get("head") or "").lower() if slide.get("key") else ""
+    if head:
+        hs = min(72, _fit_line(head, cd.brico, W - 2 * M, top=72))
+        hb = _block(cd.wrap(head, cd.brico(hs), W - 2 * M), cd.brico(hs), ink, lead=0.92)
+        _paste(img, hb.im, M, y)
+        y += hb.im.height + S["m"]
+    _body(img, slide.get("body", ""), ink, y, more, sizes=range(58, 42, -2))
     if more:
         cd.swipe_hint(img, bg, plate=(ink if bg in (C["bubblegum"], C["zitrone"]) else None), ink=ink)
     return cd.grain(img)
