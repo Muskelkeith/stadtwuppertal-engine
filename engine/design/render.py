@@ -247,8 +247,12 @@ def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> lis
     layout = pkg.get("layout") or "foto"
     if layout == "foto" and photo is None:
         layout = "poster"
+    from . import foto_layouts as FL
+    if layout == "duoton" and photo is not None and not FL.duoton_frei(pkg, photo):
+        layout = "band"                      # Gesicht im unteren Bildteil: Schrift nicht drüberlegen
+    # Band und Fenster zeigen das Foto schon in echten Farben – eine extra Fotokachel wäre doppelt
     fotoslide = photo is not None and (credit or pkg.get("fotoslide") is True) and pkg.get("fotoslide", True) \
-        and _photo_ok(photo) and layout != "damals"   # nur Fotos mit Nachweis (in der Caption)
+        and _photo_ok(photo) and layout not in ("damals", "band", "fenster")   # nur Fotos mit Nachweis
     more = bool(slides) or bool(fotoslide)
     bg, ink = palette(pkg.get("rubric", "news"), wagnis, rnd, pkg.get("farbe"))
     acc = akzent(bg, ink)
@@ -260,6 +264,12 @@ def carousel(pkg: dict, photo=None, wagnis=False, seed=None, credit=None) -> lis
             first = L.poster(pkg, bg, ink, acc, more=more)
         elif layout == "damals" and photo is not None:
             first = L.damals(pkg, photo, more=more)
+        elif layout == "band" and photo is not None:
+            first = FL.band(pkg, photo, bg, ink, acc, more=more)
+        elif layout == "fenster" and photo is not None:
+            first = FL.fenster(pkg, photo, bg, ink, acc, more=more)
+        elif layout == "duoton" and photo is not None:
+            first = FL.duoton(pkg, photo, bg, ink, acc, more=more)
         elif layout == "lager" and len(pkg.get("options") or []) == 2:
             first = L.lager({**pkg, "frage": pkg.get("frage") or " ".join(pkg.get("hook") or [])[:28]},
                             bg, ink, ink, bg, more=more)

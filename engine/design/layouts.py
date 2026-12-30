@@ -243,14 +243,17 @@ def text_slide(pkg, slide, bg, ink, accent, more=False):
     head = (slide.get("head") or "").lower()
     y = ry + S["xl"]
     if head:
-        hs = min(96, _fit_line(head, cd.brico, W - 2 * M, top=96))
+        hs = 120 if len(head) <= 22 else 104       # Überschrift kräftig, bei Bedarf zweizeilig
         hl = cd.wrap(head, cd.brico(hs), W - 2 * M)
+        while len(hl) > 2 and hs > 72:
+            hs -= 8
+            hl = cd.wrap(head, cd.brico(hs), W - 2 * M)
         hb = _block(hl, cd.brico(hs), ink, lead=0.92)
         _paste(img, hb.im, M, y)
         y += hb.im.height + S["m"]
         ImageDraw.Draw(img).rectangle((M, y, M + 120, y + 12), fill=accent)
         y += 12 + S["l"]
-    _body(img, slide.get("body", ""), ink, y, more, sizes=range(58, 40, -2))
+    _body(img, slide.get("body", ""), ink, y, more, sizes=range(68, 40, -2))
     if more:
         cd.swipe_hint(img, bg, plate=(ink if bg in (C["bubblegum"], C["zitrone"]) else None), ink=ink)
     return cd.grain(img)
@@ -290,7 +293,10 @@ def passende_cover(pkg: dict, hat_foto: bool) -> list[str]:
     if pkg.get("zahl") and re.search(r"\d", str(pkg["zahl"])) and len(str(pkg["zahl"])) <= 7:
         out.append("zahl")
     if hat_foto:
-        out.append("damals" if pkg.get("rubric") == "history" and pkg.get("jahr") else "foto")
+        if pkg.get("rubric") == "history" and pkg.get("jahr"):
+            out.append("damals")
+        else:
+            out += ["band", "fenster", "duoton"]
     else:
         out.append("poster")
     return out

@@ -1657,7 +1657,7 @@ class Engine:
             q["caption"] = self.caption(pkg, credit)
             return self.render_reel(q, photo)
         pkg["layout"] = pkg.get("layout") or self.waehle_layout(pkg, photo is not None, seed)
-        foto_cover = photo is not None and pkg["layout"] in ("foto", "damals")
+        foto_cover = photo is not None and pkg["layout"] in ("foto", "duoton")   # Band/Fenster: Fläche ist die Farbe
         pkg["farbe"] = pkg.get("farbe") or self.pick_colors(pkg, foto=foto_cover)
         pkg["hauptfarbe"] = render.hauptfarbe(pkg["farbe"], foto_cover)
         imgs = render.carousel(pkg, photo, wagnis=wagnis, seed=seed, credit=credit)
