@@ -165,4 +165,4 @@ wache:
   profile: [frank_zappel, frankzappelklemans]
 
 # Reels nur aus starken Karussells mit echtem Inhalt (Reel-Prüfung ≥ 8), kein Pflicht-Reel
-reels_aktiv: true
+reels_aktiv: false               # 30.12.: aus, bis die Reels wirklich gut sind (JD: bisherige Qualität inakzeptabel)

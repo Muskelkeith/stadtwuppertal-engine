@@ -3375,6 +3375,10 @@ class Engine:
         return None
 
     def publish_one(self, q):
+        if q["kind"] == "reel" and not self.cfg.get("reels_aktiv", False) and not q.get("chef"):
+            q["status"] = "dropped"          # Reels sind aus (30.12.) – auch nichts, was noch in der Schlange lag
+            self.log(f"reel {q['id']} nicht gepostet: Reels sind ausgeschaltet")
+            return
         if not q.get("chef") and not q.get("remake_of") and not q.get("base") and q["kind"] in ("feed", "reel"):
             hart = self.dublette(q, tage=4, nur_hart=True)
             if hart:
