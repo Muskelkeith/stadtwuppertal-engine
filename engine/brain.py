@@ -400,16 +400,22 @@ JSON: {{"urteile": [{{"id": "…", "score": 1-10, "warum": "ein Satz", "dreh": "
 
     def pool_ideas(self, ctx: dict) -> dict:
         system = self.system + "\n\nDu recherchierst jetzt zeitlose Wuppertal-Themen für den Ideenpool."
-        prompt = f"""Heute ist {ctx.get('heute', '')}. Schlag 24 Wuppertal-Themen vor, davon höchstens 4 kreativ – gemischt aus:
-kurios (Kuriositäten, Rekorde, Absurdes), fact (Nischenwissen, das kaum einer kennt), history (Damals, Wendepunkte,
-vergessene Geschichten), menschen (Originale, Erfinder, Künstler, Macher), orte (Ecken mit überraschender Geschichte),
-jahrestag (etwas, das in Wuppertal an einem Tag der NÄCHSTEN 14 TAGE passiert ist – mit "datum": "MM-TT"),
-kreativ (kleine, lustige Alltags- oder Jahreszeiten-Beobachtung als Frage an die Community, mit Wiedererkennungswert –
-auch Saisonales wie Weihnachtsmarkt, Glühwein, erster Schnee, Karneval, Sommer an der Trasse, Boulevard-Kram,
-z. B. „Wer kauft auf dem Weihnachtsmarkt eigentlich die Wolf-T-Shirts?“). Eine kreativ-Idee ist NIE eine nackte
-Frage: Sie braucht einen echten Aufhänger („aufhaenger“: eine konkrete Treppe, Straße, Zahl, Geschichte, die stimmt –
-mit Wikipedia-Artikel, wenn es einen gibt) und ein Motiv, das man fotografiert finden kann („bild“, z. B. „Treppe
-Wuppertal Elberfeld“). Ohne Aufhänger: weglassen.
+        prompt = f"""Heute ist {ctx.get('heute', '')}. Schlag 24 Wuppertal-Themen vor – bunt gemischt aus diesen Schubladen
+(höchstens 5 aus einer Schublade, mindestens 6 verschiedene Schubladen):
+rekord (Superlative & Zahlen: ältestes Geschäft, höchste Hausnummer, steilste Straße, größter/kleinster Wuppertaler,
+wie viele Krankenhäuser/Brücken/Kioske/Treppen …), initiative (wer tut was für Quartiere und Nachbarschaft, was man
+nicht kennt), anlaufstelle (wohin, wenn … – Wohnungsnot, Gewalt, Sucht, Einsamkeit, Geldnot, Reparieren, Tauschen),
+lokal (wo bekommt man X von Leuten hier statt vom Konzern: Läden, Höfe, Werkstätten, Märkte), popkultur (Filme,
+Serien, Musik, Games, Promis, Memes, Internet-Trends mit Wuppertal-Bezug – auch was gerade viral ist und wie es hier
+aussieht), debatte (Geschmacksfrage, die die Stadt in Lager teilt, ohne jemanden runterzumachen – mit echtem
+Aufhänger), kurios (Kuriositäten, Absurdes), fact (Nischenwissen), history (Damals, Wendepunkte, vergessene
+Geschichten – gern kritisch eingeordnet), menschen (Originale, Erfinder:innen, Künstler:innen, Macher:innen – auch
+Frauen und Menschen, die sonst nicht vorkommen), orte (Ecken mit überraschender Geschichte), jahrestag (in den
+NÄCHSTEN 14 TAGEN – mit "datum": "MM-TT"), kreativ (Alltags-/Saison-Beobachtung als Frage an die Community).
+Haltung: links, vielfältig, subtil antikapitalistisch – Gemeinschaft, Nachbarschaft und kleine Läden vor Konzern.
+Engagement: Jede Idee soll Leute zum Antworten bringen (Erinnerung, Meinung, Geheimtipp, Lager).
+Eine debatte-/kreativ-Idee ist NIE eine nackte Frage: Sie braucht einen echten Aufhänger („aufhaenger“: konkreter
+Ort, Laden, Zahl, Geschichte, die stimmt) und ein Motiv, das man fotografiert finden kann („bild“). Ohne: weglassen.
 Nicht das, was jeder weiß (Schwebebahn-Basics, „Aspirin kommt aus Wuppertal“) – sondern das Dahinter.
 MOTIVE NICHT WIEDERHOLEN: Was unten steht, ist gelaufen, liegt bereit oder wurde vom Chef gelöscht. Auch keine
 Varianten davon – gleiches Motiv mit anderen Worten zählt als Wiederholung (Berg, Treppe, Steigung, „Endgegner“ mit
@@ -429,8 +435,9 @@ Fundgrube – Meldungen der letzten Wochen, die nie ein Post wurden (oft steckt 
 Accounts, denen der Chef folgt (dort schauen, was läuft): {ctx.get('folgen', '') or '–'}
 So lief es bei uns (daraus lernen – mehr von dem, was gut lief, nichts wie das Gelöschte):
 {ctx.get('lernstand', '') or '–'}
-Gib zu jedem Thema (außer kreativ) 1–2 exakte deutsche Wikipedia-Artikeltitel an, in denen die Fakten stehen.
-JSON: {{"themen": [{{"titel": "…", "rubrik": "kurios|fact|history|menschen|orte|jahrestag|kreativ", "datum": "MM-TT oder leer",
+Gib zu jedem Thema 1–2 exakte deutsche Wikipedia-Artikeltitel an, in denen die Fakten stehen, ODER bei „fund“ die
+URL der Seite, wo die Fakten stehen (Vereinsseite, Stadt, Zeitung) – eins von beiden muss da sein.
+JSON: {{"themen": [{{"titel": "…", "rubrik": "rekord|initiative|anlaufstelle|lokal|popkultur|debatte|kurios|fact|history|menschen|orte|jahrestag|kreativ", "datum": "MM-TT oder leer",
 "dreh": "der überraschende Einstieg", "wiki": ["Artikeltitel", "…"], "aufhaenger": "nur bei kreativ", "bild": "Foto-Suchbegriff",
 "fund": "URL, wo du es gefunden hast"}}]}}"""
         return self.llm.ask("pool", system, prompt, tier="write", tools=["WebSearch", "WebFetch"])

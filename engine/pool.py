@@ -78,7 +78,7 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
                 txt = ""
             if len(txt) > 300:
                 src = {"titel": it.get("titel", ""), "text": txt, "url": it["fund"]}
-        if it.get("rubrik") == "kreativ":       # Community-Frage: Fakten nur, wenn es einen Artikel zum Aufhänger gibt
+        if it.get("rubrik") in ("kreativ", "debatte"):       # Community-Frage: Fakten nur, wenn es einen Artikel zum Aufhänger gibt
             if not (it.get("aufhaenger") or "").strip():
                 diag["ohne_aufhaenger"] += 1
                 continue                       # nackte Frage ohne Aufhänger: gar nicht erst in den Pool
@@ -101,15 +101,15 @@ def refill(brain, st, now_ts, vorbild_note: str = "", heute: str = "", anderswo:
     added = 0
     for c in alt:
         v = verdict.get(c["id"])
-        if v is not None and (v.get("score") or 0) < 7:
+        if v is not None and (v.get("score") or 0) < 6:
             pool.remove(c)
         else:
             c["gepr2"] = True
     for c in cands:
         v = verdict.get(c["id"]) or {}
-        if (v.get("score") or 0) < 7:
+        if (v.get("score") or 0) < 6:
             diag["zu_schwach"].append(f"{c['titel'][:40]} ({v.get('score')})")
-        if (v.get("score") or 0) >= 7:
+        if (v.get("score") or 0) >= 6:      # 6 reicht (Ibach-Klaviere, Reißverschluss, Sambatrasse flogen mit 6 raus)
             c.update(score=v["score"], dreh=v.get("dreh") or c["dreh"], ts=now_ts, gepr2=True)
             pool.append(c)
             added += 1

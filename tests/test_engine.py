@@ -859,7 +859,14 @@ def test_aktuelles_schlaegt_wikipedia_geschichte(env):
     e.st["pool"] = [{"id": "p1", "titel": "Die Rechenpferde von Elberfeld", "rubrik": "history", "dreh": "x",
                      "quelle": {"titel": "", "text": "x", "url": ""}, "score": 9}]
     e.plan_best("vormittag")
-    assert e.st["queue"][-1]["mode"] == "meldung"
+    # seit 30.12.: eine mittelmäßige Meldung (6) schlägt eine starke Geschichte (9) nicht mehr – der Mix zählt
+    assert e.st["queue"][-1]["mode"] == "rubrik"
+    e.st["queue"] = []
+    e.st["stories"]["wm"]["score"] = 8
+    e.st["pool"] = [{"id": "p2", "titel": "Die Rechenpferde von Elberfeld", "rubrik": "history", "dreh": "x",
+                     "quelle": {"titel": "", "text": "x", "url": ""}, "score": 7}]
+    e.plan_best("vormittag")
+    assert e.st["queue"][-1]["mode"] == "meldung"     # starke Nachricht des Tages kommt weiter zuerst
 
 
 def test_rubrik_wird_richtig_gesetzt(env):
@@ -1379,3 +1386,21 @@ def test_nachricht_doppelt_aus_anderer_quelle(env):
     e.produce_one(q)
     assert q["status"] == "dropped"
     assert any("dublette" in l or "wiederholung" in l for l in e.st["log"][-5:])
+
+
+def test_lernschleife():
+    from engine import lernen
+    import random
+    posted, stats = [], {}
+    for i in range(20):
+        kat = "wissen" if i % 2 else "info"
+        posted.append({"kind": "feed", "ig": f"m{i}", "merkmale": {"kat": kat, "layout": "zahl" if i % 2 else "klassik",
+                                                                     "hook_art": "zahl", "zeit": "abend"}})
+        stats[f"m{i}"] = {"reach": 1000 if kat == "wissen" else 300, "likes": 60 if kat == "wissen" else 5,
+                          "comments": 4 if kat == "wissen" else 0}
+    buch = lernen.auswerten(posted, stats)
+    assert lernen.bonus(buch, "kat", "wissen") > 0 > lernen.bonus(buch, "kat", "info")
+    assert "Schublade „wissen“: läuft besser" in lernen.lernstand_text(buch)
+    r = random.Random(1)
+    wahl = [lernen.waehle(buch, "layout", ["zahl", "klassik", "poster"], r, neugier=0.0) for _ in range(200)]
+    assert wahl.count("zahl") > wahl.count("klassik")

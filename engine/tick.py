@@ -19,7 +19,7 @@ import requests
 import yaml
 from PIL import Image
 
-from . import pool as ideenpool, vorbild, commons, radar, sources
+from . import pool as ideenpool, vorbild, commons, radar, sources, lernen
 from .brain import Brain, stub
 from .design import render
 from .graph import GraphClient
@@ -852,7 +852,8 @@ class Engine:
     KAT = {"news": "info", "events": "info", "kurios": "boulevard", "resonanz": "boulevard", "warum": "community",
            "fact": "wissen", "orte": "wissen", "history": "geschichte", "menschen": "geschichte", "jahrestag": "geschichte",
            "kreativ": "community", "frag": "community", "poll": "community", "damals": "geschichte", "idee": "idee",
-           "spotlight": "kultur", "platt": "wissen"}
+           "spotlight": "kultur", "platt": "wissen", "rekord": "wissen", "initiative": "community",
+           "anlaufstelle": "service", "lokal": "community", "popkultur": "kultur", "debatte": "community"}
 
     def plan_slot(self, name):
         return self.plan_best(name)
@@ -971,14 +972,23 @@ class Engine:
                 return not (c[2] == "pool" and c[3].get("rubrik") == "jahrestag")
             return False
 
+        news_today = sum(1 for p in self.st["posted"] if p.get("kind") == "feed" and p.get("ts", 0) >= today0
+                         and not p.get("evergreen") and p.get("mode") in ("meldung", "news"))
+        news_today += sum(1 for q in self.st["queue"] if q.get("mode") == "meldung" and q["status"] in ("waiting", "ready")
+                          and q.get("created", 0) >= today0)
+
         def wert(c):
             v, kat = c[0], c[1]
-            # Aktuelles ist der Normalfall, Geschichte/Wikipedia-Wissen die Würze: höchstens einmal am Tag,
-            # und nur, wenn gerade nichts Aktuelles mithalten kann
+            # 30.12.: Seit dem 20.12. war JEDER Post eine Meldung, fast nur Blaulicht und Verwaltung. Jetzt: höchstens
+            # zwei Nachrichten am Tag (außer es eilt), der Rest kommt aus den Schubladen (Rekorde, Initiativen,
+            # Anlaufstellen, lokal, Popkultur, Debatten, Geschichte …). Zeitloses ist kein Lückenfüller mehr.
+            eilig0 = c[2] == "story" and self.st["stories"].get(c[3], {}).get("zeitkritisch")
             if zeitlos(c):
-                v -= 1.0 + (4.0 if ever_today >= 1 else 0)
+                v += 0.5
             else:
-                v += 1.5
+                v += 1.5 if news_today == 0 else 0.0
+                if news_today >= 2 and not (eilig0 and c[0] >= 8):
+                    v -= 5.0
             if last and kat == last[-1] and kat != "info":
                 v -= 1.5                    # nicht zweimal hintereinander dasselbe
             elif kat not in last:
@@ -994,6 +1004,9 @@ class Engine:
                     v += 1.0
             if blau and last_blau and not eilig:
                 v -= 1.5                    # nicht Blaulicht auf Blaulicht
+            if blau and c[0] < 8:
+                v -= 1.5                    # kleines Blaulicht (Pfefferspray im Gym) ist kein Post wert
+            v += self.gelernt_bonus(kat=kat, art=c[2])
             return v
         cands = [c for c in cands if c[0] >= 5]
         if not cands:
@@ -1437,6 +1450,9 @@ class Engine:
         weg = [h(p) for p in ps if p.get("geloescht")]
         if weg:
             zeilen.append("vom Chef gelöscht: " + "; ".join(weg[-8:]))
+        gel = lernen.lernstand_text(self.st.get("lernbuch") or {}, 6)
+        if gel:
+            zeilen.append("Muster aus unseren Zahlen:\n" + gel)
         return "\n".join(zeilen)
 
     def fundgrube(self) -> str:
@@ -3231,8 +3247,13 @@ class Engine:
                     "\n(Zahl in Klammern = Interaktionen im Schnitt.) Danach richte ich die nächsten Tage aus.")
 
     def learned_note(self):
+        gelernt = lernen.lernstand_text(self.st.get("lernbuch") or {})
+        if gelernt:
+            gelernt = "GELERNT AUS UNSEREN ZAHLEN (danach richten, aber weiter Neues ausprobieren):\n" + gelernt
         if self.st.get("kurs"):
-            return self.st["kurs"]
+            return "\n".join(x for x in (self.st["kurs"], gelernt) if x)
+        if gelernt:
+            return gelernt
         by = {}
         for p in self.st["posted"][-120:]:
             s = self.st["stats"].get(p.get("ig", ""), {})
@@ -3355,6 +3376,8 @@ class Engine:
                                   "farbe": pkg.get("farbe"), "hauptfarbe": pkg.get("hauptfarbe"), "kat": q.get("kat"),
                                   "evergreen": bool(q.get("evergreen")), "thema": self.thema_von(q, pkg)[:300],
                                   "fp_titel": self._fp_text(q, pkg)[0][:300], "fp_text": self._fp_text(q, pkg)[1][:900],
+                                  "merkmale": lernen.merkmale({"kat": q.get("kat"), "hook": pkg.get("hook")}, pkg,
+                                                              self.now().hour),
                                   "wetter": self.wetter_stufe(q.get("story")) if q.get("story") else None,
                                   "schluss": ([z for z in str(pkg.get("caption") or "").strip().splitlines() if z.strip()]
                                               or [""])[-1][-140:]})
@@ -3419,12 +3442,30 @@ class Engine:
             self.step("lernrunde", self.lernrunde)
 
     def insights(self):
-        cutoff = self.ts() - 7 * 86400
-        for p in [p for p in self.st["posted"] if p["ts"] >= cutoff and p["kind"] != "story"]:
+        cutoff = self.ts() - 14 * 86400
+        for p in [p for p in self.st["posted"] if p["ts"] >= cutoff and p["kind"] != "story" and p.get("ig")
+                  and not p.get("geloescht")]:
             try:
                 self.st["stats"][p["ig"]] = self.graph.insights(p["ig"], "REELS" if p["kind"] == "reel" else "FEED")
             except Exception as e:      # noqa: BLE001
                 self.log(f"insights {p['ig']}: {str(e)[:80]}")
+        self.step("lernen", self.lernen)
+
+    def lernen(self):
+        """Lernbuch neu rechnen: welche Merkmale liegen über/unter unserem Schnitt?"""
+        for p in self.st["posted"]:
+            if not p.get("merkmale") and p.get("kind") in ("feed", "reel"):
+                stunde = datetime.fromtimestamp(p.get("ts", 0), self.tz).hour if p.get("ts") else 12
+                p["merkmale"] = lernen.merkmale(p, {"hook": p.get("hook"), "rubric": p.get("rubric"),
+                                                    "hauptfarbe": p.get("hauptfarbe")}, stunde)
+        buch = lernen.auswerten(self.st["posted"][-300:], self.st["stats"])
+        self.st["lernbuch"] = buch
+        txt = lernen.lernstand_text(buch, 4)
+        self.log(f"lernen: {buch.get('n')} Posts ausgewertet" + (f" – {txt.replace(chr(10), '; ')}" if txt else ""))
+
+    def gelernt_bonus(self, kat=None, art=None) -> float:
+        buch = self.st.get("lernbuch") or {}
+        return lernen.bonus(buch, "kat", kat or "") if kat else 0.0
 
     def report(self):
         try:
@@ -3634,7 +3675,7 @@ class Engine:
             self.tg.say("Gerade habe ich kein Thema, das gut genug ist. Schick mir eine Idee, dann baue ich daraus sofort einen.")
 
     def enqueue_pool(self, p):
-        if p["rubrik"] == "kreativ":
+        if p["rubrik"] in ("kreativ", "debatte"):
             return self.enqueue("frag", idea={"_gepr": True, "thema": p["titel"], "dreh": p["dreh"], "rubrik": "kreativ",
                                               "aufhaenger": p.get("aufhaenger", ""), "bild": p.get("bild", ""),
                                               "fakten": (p.get("quelle") or {}).get("text", "")[:5000],
