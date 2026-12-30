@@ -57,10 +57,24 @@ def load_secrets(env=os.environ) -> Secrets:
         else:
             ignored.append(len(line))
     vals["_IGNORED"] = ignored
+    vals["_ALT_TELEGRAM"] = vals.get("TELEGRAM_TOKEN")      # für den Gedächtnis-Schlüssel (siehe state_keys)
     for k in KEYS:
         if env.get(k):
-            vals[k] = env[k]
+            vals[k] = env[k]          # einzelnes GitHub-Secret (z. B. neuer TELEGRAM_TOKEN) schlägt ENGINE_SECRETS
     return Secrets(vals)
+
+
+def state_keys(secrets) -> list[str]:
+    """Schlüssel fürs verschlüsselte Gedächtnis: der erste verschlüsselt, alle entschlüsseln.
+    Früher war der Telegram-Token zugleich der Gedächtnis-Schlüssel. Wird der Token erneuert (30.12.: er stand im
+    öffentlichen Protokoll), liest die Engine das Gedächtnis noch mit dem alten und speichert es mit dem neuen."""
+    v = secrets.values
+    keys = [v.get("STATE_KEY"), v.get("TELEGRAM_TOKEN"), v.get("_ALT_TELEGRAM"), v.get("IG_TOKEN"), "stadtwuppertal"]
+    out = []
+    for k in keys:
+        if k and k not in out:
+            out.append(k)
+    return out
 
 
 def load_config(path: Path | None = None) -> dict:

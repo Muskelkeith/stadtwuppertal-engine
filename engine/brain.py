@@ -476,6 +476,21 @@ Berg ist bei Eis tabu?“, „Zwei Tüten, ein Berg“, „Endgegner mit dem Fah
 JSON: {{"raus": [Nummern], "warum": "kurz"}}"""
         return self.llm.ask("poolsieb", self.system, prompt, tier="triage")
 
+    def dieselbe_sache(self, neu: str, frueher: list) -> dict:
+        """Einfache Ja/Nein-Frage – nicht „ist das eine erlaubte Folgemeldung?“, sondern: ist das dieselbe Sache?"""
+        liste = "\n".join(f"- {n}: {t} {str(x)[:300]}" for n, t, x in frueher)
+        prompt = f"""Neuer Post: {neu}
+
+Frühere Posts:
+{liste}
+
+Geht es im neuen Post um DIESELBE SACHE wie in einem der früheren (dasselbe Ereignis, derselbe Vorfall, dieselbe
+Störung, dieselbe Veranstaltung, dieselbe Debatte, dasselbe Tier, dieselbe Person im selben Zusammenhang) – egal ob
+aus anderer Quelle, mit neuen Details oder anderer Überschrift? „wende“ nur, wenn sich etwas Entscheidendes geändert
+hat (Täter gefasst, Beschluss gefallen, Sperrung aufgehoben).
+JSON: {{"dieselbe": true/false, "welche": "der frühere Post", "wende": true/false}}"""
+        return self.llm.ask("dieselbesache", self.system, prompt, tier="triage")
+
     def wiederholung(self, thema: str, bekannt: list[str], news: bool = False) -> dict:
         """Lief das Thema/Ereignis schon – auch anders formuliert, aus anderer Quelle, mit anderem Dreh?"""
         prompt = f"""Neuer Post: {thema}
@@ -684,6 +699,8 @@ def stub(task: str, prompt: str):
     if task == "werkstatt":
         return {"ansaetze": ["a", "b", "c"], "gewaehlt": "test-ansatz", "warum": "test", "hook_idee": "test",
                 "fakten": [{"fakt": "Testfakt", "quelle": "https://example.org"}], "bild": ["Treppe Wuppertal"]}
+    if task == "dieselbesache":
+        return {"dieselbe": "carrie" in prompt.lower().split("frühere posts")[0] and "carrie" in prompt.lower().split("frühere posts")[1], "welche": "test", "wende": False}
     if task == "poolsieb":
         return {"raus": []}
     if task == "wiederholung":

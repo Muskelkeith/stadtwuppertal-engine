@@ -35,7 +35,8 @@ def laeuft_gerade() -> bool:
 def chat_id(secrets, root):
     """Chat-ID aus dem (verschlüsselten) Gedächtnis lesen – nur lesen."""
     from .gitstore import GitStore
-    key = secrets.STATE_KEY or secrets.TELEGRAM_TOKEN or secrets.IG_TOKEN or "stadtwuppertal"   # wie make_store
+    from .config import state_keys
+    key = state_keys(secrets)
     st = GitStore(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"], key, wait_public=False)
     return (st.read_json("_engine/state.json", {}) or {}).get("chat_id")
 

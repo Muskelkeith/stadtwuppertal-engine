@@ -45,7 +45,8 @@ def make_store(secrets, root):
     repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
     if repo and token:
         from .gitstore import GitStore
-        key = secrets.STATE_KEY or secrets.TELEGRAM_TOKEN or secrets.IG_TOKEN or "stadtwuppertal"
+        from .config import state_keys
+        key = state_keys(secrets)
         return GitStore(repo, token, key, pages_dir=root / "pages")
     return Store(secrets, root / "local_store")
 
@@ -133,6 +134,9 @@ class Engine:
         return self.now().date().isoformat()
 
     def log(self, msg):
+        # Zugangsdaten nie ins (öffentliche) Protokoll: Telegram-Bot-Token in URLs, access_token-Parameter …
+        msg = re.sub(r"bot\d{6,}:[A-Za-z0-9_-]{20,}", "bot<geheim>", str(msg))
+        msg = re.sub(r"(access_token|token|key)=[^&\s'\"]+", r"\1=<geheim>", msg)
         print(f"  · {msg}", flush=True)       # auch ins GitHub-Protokoll, damit man sieht, woran es hakt
         self.st["log"].append(f"{self.now():%m-%d %H:%M} {msg}")
         self.st["log"] = self.st["log"][-400:]
@@ -1071,6 +1075,57 @@ class Engine:
         self.st["queue"][-1].update(vorrat=True, kat=self.KAT.get(p["rubrik"], "wissen"), wert=p.get("score", 7))
         self.log(f"vorrat: baue „{p['titel'][:60]}“ auf Halde")
 
+    def _fp_text(self, q, pkg=None) -> tuple[str, str]:
+        """(Titel, Text) eines Posts für die Dublettensperre: Geschichte/Idee + Hook, dazu Meldungstitel und Caption."""
+        s = self.st["stories"].get(q.get("story") or "") or {}
+        idee = q.get("idea") or {}
+        pkg = pkg or q.get("pkg") or {}
+        # Hook nur, wenn es sonst nichts gibt – Hooks sind Wortspiel, nicht Thema
+        idee_t = next((str(idee[k]) for k in ("thema", "titel", "title", "text", "name", "idee") if idee.get(k)), "")
+        titel = " ".join(x for x in (s.get("title"), idee_t) if x) or " ".join(pkg.get("hook") or [])
+        its = [self.st["items"].get(i) or {} for i in (s.get("items") or [])][:4]
+        # bewusst OHNE Caption: deren Floskeln würden zwei verschiedene Themen ähnlich aussehen lassen
+        text = " ".join(f"{it.get('title', '')} {str(it.get('summary', ''))[:300]}" for it in its)
+        if not its:
+            text = str((q.get("idea") or {}).get("dreh") or "") + " " + str((q.get("idea") or {}).get("aufhaenger") or "")
+        return titel, text
+
+    def dublette(self, q, tage=10, nur_hart=False):
+        """Hart: dieselbe Sache lief in den letzten Tagen oder liegt fertig bereit. Ohne KI, dann bei seltenem
+        gemeinsamem Ankerwort eine einfache KI-Frage: dieselbe Sache – ja/nein."""
+        from . import dubletten as D
+        kand = self._fp_text(q)
+        frueher = [(f"{p.get('day', '')}: {' '.join(p.get('hook') or [])}", p.get("fp_titel") or p.get("thema") or
+                    " ".join(p.get("hook") or []), p.get("fp_text", ""))
+                   for p in self.st["posted"] if p.get("kind") in ("feed", "reel", "story")
+                   and self.ts() - p.get("ts", 0) < tage * 86400 and p.get("qid") != q.get("id")
+                   and not (q.get("base") and p.get("qid") == q.get("base"))
+                   and (self._q_by_id(p.get("qid")) or {}).get("base") != q.get("id")]
+        frueher += [(f"bereit: {' '.join((x.get('pkg') or {}).get('hook') or [])}",) + self._fp_text(x)
+                    for x in self.st["queue"] if x is not q and x.get("status") in ("waiting", "ready", "vorrat")
+                    and x.get("kind") == q.get("kind") and x.get("pkg")]
+        korpus = getattr(self, "_fp_korpus", None)
+        if korpus is None:
+            korpus = [D.tokens(f"{it.get('title', '')}") for it in list(self.st["items"].values())[-600:]]
+            self._fp_korpus = korpus
+        hart = D.finde(kand, frueher, korpus)
+        if hart or nur_hart:
+            return hart
+        verd = D.verdacht(kand, frueher, korpus)
+        if not verd:
+            return None
+        try:
+            r = self.brain.dieselbe_sache(" — ".join(kand)[:900], [x for x in frueher if x[0] in verd][:6])
+        except Exception as e:      # noqa: BLE001
+            self.log(f"dubletten-frage: {str(e)[:60]}")
+            return None
+        if r.get("dieselbe") and not (r.get("wende") and self.drängt(q)):
+            return (str(r.get("welche") or verd[0]), 0.0)
+        return None
+
+    def _q_by_id(self, qid):
+        return next((x for x in self.st["queue"] if x.get("id") == qid), None) if qid else None
+
     def thema_von(self, q, pkg=None) -> str:
         """Worum geht es wirklich? Hooks allein („kurve wird chor.“) sagen das nicht – Geschichte/Idee + erster Satz."""
         s = (self.st["stories"].get(q.get("story") or "") or {}).get("title") or ""
@@ -1428,8 +1483,16 @@ class Engine:
         # JEDER Post (auch Nachrichten) wird vor dem Bauen gegen alles geprüft, was lief oder bereitliegt. Bisher nur
         # Ideen/Vorrat – deshalb kamen am 15./16.12. Katze Carrie zweimal (Rundschau-Web, dann Rundschau-Instagram),
         # Böllerverbot zweimal (Drohnenshow-Antrag, dann Verbotszonen-Antrag) und das Stadionsingen (10.12./16.12.).
-        if not q.get("chef") and not q.get("remake_of") and not q.get("wdh_ok"):
+        if not q.get("chef") and not q.get("remake_of") and not q.get("wdh_ok") and not q.get("base"):
+            # 1) harte Sperre ohne KI (30.12.: WSW-App 3×, Überfälle 2×, Verletzte Barmen 2× trotz KI-Prüfung)
+            treffer = self.dublette(q)
+            if treffer:
+                q["status"] = "dropped"
+                self.log(f"dublette: {q['id']} ≈ „{treffer[0][:70]}“ ({treffer[1]}) – fällt weg")
+                return
             urteil = self.wiederholt(self.thema_von(q), news=bool(q.get("story")), ergebnis=True)
+            if urteil.get("update") and not self.drängt(q):
+                urteil["gleich"], urteil["update"] = True, False     # Folgemeldungen nur noch, wenn es wirklich eilt
             if urteil.get("gleich") and not urteil.get("update"):
                 q["status"] = "dropped"
                 return
@@ -2802,7 +2865,7 @@ class Engine:
                 sc = vorbild.score(m)
                 if age <= 96 and sc >= 2 * median and sc >= 40:
                     found.append((sc / median, h, m))
-        found.sort(reverse=True)
+        found.sort(key=lambda x: x[0], reverse=True)
         top = []
         for ratio, h, m in found[:8]:
             iid = f"res:{m['id']}"
@@ -3250,6 +3313,13 @@ class Engine:
         return None
 
     def publish_one(self, q):
+        if not q.get("chef") and not q.get("remake_of") and not q.get("base") and q["kind"] in ("feed", "reel"):
+            hart = self.dublette(q, tage=4, nur_hart=True)
+            if hart:
+                q["status"] = "dropped"
+                self.tg.mark(q.get("tg"), f"Nicht gepostet: lief schon als „{hart[0][:60]}“")
+                self.log(f"dublette vor dem Posten: {q['id']} ≈ „{hart[0][:70]}“ – fällt weg")
+                return
         dup = self.already_online(q)
         if dup:
             if dup == "Abgleich mit Instagram nicht möglich":
@@ -3284,6 +3354,7 @@ class Engine:
                                   "reel_bilder": sum(1 for t in (pkg.get("reel") or []) if t.get("bild")) >= 2,
                                   "farbe": pkg.get("farbe"), "hauptfarbe": pkg.get("hauptfarbe"), "kat": q.get("kat"),
                                   "evergreen": bool(q.get("evergreen")), "thema": self.thema_von(q, pkg)[:300],
+                                  "fp_titel": self._fp_text(q, pkg)[0][:300], "fp_text": self._fp_text(q, pkg)[1][:900],
                                   "wetter": self.wetter_stufe(q.get("story")) if q.get("story") else None,
                                   "schluss": ([z for z in str(pkg.get("caption") or "").strip().splitlines() if z.strip()]
                                               or [""])[-1][-140:]})

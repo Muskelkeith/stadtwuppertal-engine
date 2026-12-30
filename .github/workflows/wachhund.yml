@@ -24,5 +24,6 @@ jobs:
       - name: Wachhund
         env:
           ENGINE_SECRETS: ${{ secrets.ENGINE_SECRETS }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m engine wachhund

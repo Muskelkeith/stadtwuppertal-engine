@@ -40,6 +40,7 @@ jobs:
       - name: Engine
         env:
           ENGINE_SECRETS: ${{ secrets.ENGINE_SECRETS }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONUNBUFFERED: "1"
         run: python -m engine ${{ inputs.befehl || 'dienst' }}

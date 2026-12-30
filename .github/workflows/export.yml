@@ -19,5 +19,6 @@ jobs:
       - run: pip install -q requests pyyaml cryptography
       - env:
           ENGINE_SECRETS: ${{ secrets.ENGINE_SECRETS }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -m engine export 14
+        run: python -m engine export 25

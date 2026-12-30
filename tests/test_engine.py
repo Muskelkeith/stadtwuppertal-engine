@@ -1378,4 +1378,4 @@ def test_nachricht_doppelt_aus_anderer_quelle(env):
     e.st["queue"].append(q)
     e.produce_one(q)
     assert q["status"] == "dropped"
-    assert any("wiederholung" in l for l in e.st["log"][-5:]) if isinstance(e.st.get("log"), list) else True
+    assert any("dublette" in l or "wiederholung" in l for l in e.st["log"][-5:])

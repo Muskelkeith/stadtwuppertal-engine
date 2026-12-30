@@ -9,7 +9,8 @@ import os
 
 def run(secrets, n=10):
     from .gitstore import GitStore
-    key = secrets.STATE_KEY or secrets.TELEGRAM_TOKEN or secrets.IG_TOKEN or "stadtwuppertal"
+    from .config import state_keys
+    key = state_keys(secrets)
     st = GitStore(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"], key, wait_public=False) \
         .read_json("_engine/state.json", {}) or {}
     queue = {q["id"]: q for q in st.get("queue", [])}

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 import requests
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 KEEP_DAYS = 3
 
@@ -27,14 +27,17 @@ def fernet_key(secret: str) -> bytes:
 
 
 class GitStore:
-    def __init__(self, repo: str, token: str, key_material: str, pages_dir: Path | None = None,
+    def __init__(self, repo: str, token: str, key_material, pages_dir: Path | None = None,
                  remote: str | None = None, public: str | None = None, wait_public=True):
         self.repo = repo
         self.remote = remote or f"https://x-access-token:{token}@github.com/{repo}.git"
         owner, name = repo.split("/")
         self.public = (public or f"https://{owner.lower()}.github.io/{name}").rstrip("/")
         self.token = token
-        self.f = Fernet(fernet_key(key_material))
+        keys = [key_material] if isinstance(key_material, str) else list(key_material)
+        # erster Schlüssel verschlüsselt, alle anderen entschlüsseln noch (Schlüsselwechsel ohne Datenverlust)
+        self.f = MultiFernet([Fernet(fernet_key(k)) for k in keys])
+        self._neu_verschluesseln = False
         self.pages_dir = pages_dir
         self.wait_public = wait_public
         self.local = False
@@ -85,7 +88,12 @@ class GitStore:
         if not d:
             raise RuntimeError("Gedächtnis (Branch daten) nicht erreichbar – breche ab, statt frisch anzufangen")
         try:
-            raw = self.f.decrypt((d / "engine.bin").read_bytes())
+            blob = (d / "engine.bin").read_bytes()
+            raw = self.f.decrypt(blob)
+            try:
+                self.f._fernets[0].decrypt(blob)
+            except InvalidToken:
+                self.dirty = True            # mit altem Schlüssel gelesen → beim nächsten Speichern mit dem neuen
             self.data = {k: base64.b64decode(v) for k, v in json.loads(raw).items()}
         except FileNotFoundError:
             self.data = {}
