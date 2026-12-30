@@ -201,3 +201,38 @@ def historical(used: set, http=requests, rnd=None):
         except Exception:
             continue
     return None
+
+
+WIKI_API = "https://de.wikipedia.org/w/api.php"
+
+
+def wiki_bilder(artikel: list[str], n=4, http=requests) -> list[dict]:
+    """Das Bild, das Wikipedia selbst zu einem Artikel zeigt (Person, Gebäude, Ort, Gegenstand) – und die anderen
+    Bilder aus dem Artikel. Präziser als jede Suche: Zum Artikel „Tuffi“ gehört ein Tuffi-Bild, nicht irgendeine
+    Schwebebahnstation. Nur Bilder, die auf Commons liegen (freie Lizenz, mit Nachweis)."""
+    titel = [a.strip() for a in artikel if a and a.strip()][:4]
+    if not titel:
+        return []
+    r = http.get(WIKI_API, params={"action": "query", "format": "json", "prop": "pageimages|images", "piprop": "name",
+                                   "titles": "|".join(titel), "imlimit": 20, "redirects": 1}, headers=UA, timeout=30)
+    r.raise_for_status()
+    dateien = []
+    for p in (r.json().get("query", {}).get("pages", {}) or {}).values():
+        if p.get("pageimage"):
+            dateien.append("File:" + p["pageimage"])
+        for im in p.get("images") or []:
+            t = im.get("title", "")
+            if re.search(r"\.(jpe?g|png|tiff?)$", t, re.I) and not re.search(r"logo|wappen|icon|karte|map|signatur|flag",
+                                                                            t, re.I):
+                dateien.append("File:" + t.split(":", 1)[1])
+    dateien = list(dict.fromkeys(dateien))[:12]
+    if not dateien:
+        return []
+    r = http.get(API, params={"action": "query", "format": "json", "titles": "|".join(dateien), "prop": "imageinfo",
+                              "iiprop": "url|extmetadata|size", "iiurlwidth": 1600}, headers=UA, timeout=30)
+    r.raise_for_status()
+    hits = _treffer(r.json(), n)
+    for h in hits:
+        h["quelle"] = "wikipedia"
+        h["credit"] = credit(h)
+    return hits

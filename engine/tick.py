@@ -2070,11 +2070,23 @@ class Engine:
         if pkg.get("person") and pkg["person"] not in queries:
             queries = [pkg["person"]] + queries
         tried = []
-        if queries or artikel:
-            # Runde 1 – eigene Quellen: Artikelbilder, Hashtag-Fotos, Wikimedia/Openverse
-            cands = (self.tagpool_candidates(queries) + commons.candidates(queries, set(self.st["used_photos"]), self.http)) \
-                if queries else []
-            cands = cands[:max(2, 5 - len(artikel))]
+        # Runde 0 – genaue Motive: das Wikipedia-Bild zur Person, zum Gebäude, zum Ort, zur Sache (30.12.: beim
+        # Alligator-Post kam eine leere Station, weil nach „Schwebebahn Werther Brücke“ gesucht wurde)
+        motive = [m for m in (pkg.get("bild_motive") or []) if isinstance(m, str)]
+        quelle_titel = ((q.get("idea") or {}).get("quelle") or {}) if isinstance((q.get("idea") or {}).get("quelle"), dict) else {}
+        motive += [quelle_titel.get("titel")] if quelle_titel.get("titel") else []
+        wiki_hits = []
+        if motive:
+            try:
+                wiki_hits = [h for h in commons.wiki_bilder(motive, http=self.http)
+                             if h["page"] not in set(self.st["used_photos"])][:3]
+            except Exception as e:      # noqa: BLE001
+                self.log(f"wikibilder: {str(e)[:60]}")
+        if queries or artikel or wiki_hits:
+            # Runde 1 – eigene Quellen: Artikelbilder, Wikipedia-Motive, Hashtag-Fotos, Wikimedia/Openverse
+            cands = wiki_hits + ((self.tagpool_candidates(queries) +
+                                  commons.candidates(queries, set(self.st["used_photos"]), self.http)) if queries else [])
+            cands = cands[:max(3, 6 - len(artikel))]
             ims = list(artikel)
             for h in cands:
                 try:
@@ -2150,9 +2162,17 @@ class Engine:
             return None
         if not 1 <= pick <= len(ims):
             return None
+        treffer = int(wahl.get("treffer") or 0)
+        if treffer and treffer < 7:
+            # Foto zeigt nicht das Thema selbst, nur „irgendwas in der Nähe“ – dann lieber ein starkes Typo-Layout
+            self.log(f"bildwahl: bestes Foto zeigt das Thema nur {treffer}/10 – kein Foto")
+            return None
         h, im = ims[pick - 1]
         pkg["foto_text"] = (wahl.get("bildtext") or "").strip()
-        pkg["fotoslide"] = bool(wahl.get("zeigen", True))
+        # Die große Fotokachel nur, wenn das Bild wirklich trägt (sonst war sie nur ein Zierspruch)
+        pkg["fotoslide"] = bool(wahl.get("zeigen", True)) and (not treffer or treffer >= 8) and bool(pkg["foto_text"])
+        pkg["bildart"] = "archiv" if h.get("quelle") == "wikipedia" else ("artikel" if h.get("quelle") == "artikel" else "foto")
+        pkg["bild_treffer"] = treffer
         self.st["used_photos"].append(h["page"])
         if h.get("tag_user"):
             q["tag_user"] = h["tag_user"]

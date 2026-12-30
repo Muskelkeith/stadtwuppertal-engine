@@ -75,6 +75,9 @@ PACKAGE = """{
  "hashtags": ["3–4 ohne #"],
  "sources": [{"name": "…", "url": "…"}],
  "person": "voller Name, wenn sich der Post um eine bestimmte Person dreht (Fußballer, Künstlerin, Gründer …), sonst leer",
+ "bild_motive": ["exakte deutsche Wikipedia-Artikeltitel dessen, was das Foto zeigen soll: die Person, das Gebäude,
+                 der Ort, das Tier, der Gegenstand (z. B. 'Tuffi (Elefant)', 'Schwebebahn Wuppertal', 'Historische
+                 Stadthalle Wuppertal') – nur was es wirklich als Artikel gibt, sonst leer"],
  "photo_queries": ["IMMER 3 Suchbegriffe für ein Hintergrundfoto der Kachel, vom Konkreten zum Allgemeinen – was man SIEHT, nicht das Thema.
                     Geht es um eine Person: der erste Suchbegriff ist ihr Name. Geht es um einen Ort/ein Gebäude: dessen Name.
                     z. B. Fahrrad-Post → 'Fahrräder Wuppertal', 'Fahrradständer viele Fahrräder', 'bicycles parked'.
@@ -306,7 +309,10 @@ Foto beweist: Ist es ein Archiv-, Symbol- oder Wikimedia-Foto, nie „so sieht e
 aus“, „so sieht silvester im tal aus“ – dann neutral sagen, was zu sehen ist („die trasse am tunnel schee“). Keine
 Ortsangabe, die das Foto nicht sicher zeigt. Fällt dir nichts Gutes ein: leer.
 zeigen: true, wenn das Foto gut genug ist, um es zusätzlich unverfiltert groß zu zeigen; false bei schwachen Fotos.
-JSON: {{"nr": 0-{n}, "warum": "kurz", "bildtext": "…", "zeigen": true}}"""
+treffer (1–10): Wie direkt zeigt das gewählte Foto das Thema? 10 = genau die Person/Sache/das Ereignis, 8 = genau
+der Ort, 5 = nur die Gegend oder etwas Ähnliches (z. B. die leere Station bei einer Geschichte über einen Alligator,
+irgendein Feuerwehrauto bei einem Einsatz), 2 = Symbolbild. Ehrlich bewerten – unter 7 kommt das Foto nicht.
+JSON: {{"nr": 0-{n}, "warum": "kurz", "treffer": 1-10, "bildtext": "…", "zeigen": true}}"""
         return self.llm.ask_image("bildwahl", self.system, prompt, sheet_jpeg, tier="write", side=1600)
 
     def visual_check(self, sheet_jpeg: bytes, pkg: dict, kind: str) -> dict:
